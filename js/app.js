@@ -125,7 +125,7 @@ const launchStage = new LaunchStage(
   }
 );
 
-// 2ステップ切り抜きスタジオ
+// 1タップ自動切り抜き ＆ 必要時のみ補正エディタ
 const cutoutEditor = new CutoutEditor(
   {
     modal: document.getElementById('cutout-modal'),
@@ -138,14 +138,20 @@ const cutoutEditor = new CutoutEditor(
     cropNextBtn: document.getElementById('crop-next-btn'),
     refineCanvas: document.getElementById('refine-canvas'),
     brushHint: document.getElementById('brush-hint'),
+    tintButtons: Array.from(document.querySelectorAll('.tint-dot')),
+    toggleTweaksBtn: document.getElementById('toggle-tweaks-btn'),
+    tweaksPanel: document.getElementById('tweaks-panel'),
     thresholdSlider: document.getElementById('threshold-slider'),
+    enhanceToggle: document.getElementById('enhance-toggle'),
     innerWhiteToggle: document.getElementById('inner-white-toggle'),
+    lassoToolBtn: document.getElementById('lasso-tool-btn'),
     eraseToolBtn: document.getElementById('erase-tool-btn'),
     restoreToolBtn: document.getElementById('restore-tool-btn'),
     undoBrushBtn: document.getElementById('undo-brush-btn'),
     flipFacingBtn: document.getElementById('flip-facing-btn'),
     facingText: document.getElementById('facing-text'),
     backToCropBtn: document.getElementById('back-to-crop-btn'),
+    previewCancelBtn: document.getElementById('preview-cancel-btn'),
     confirmBtn: document.getElementById('cutout-confirm-btn'),
   },
   {
@@ -159,7 +165,7 @@ const cutoutEditor = new CutoutEditor(
 );
 
 /**
- * 選択・撮影された画像ファイルを読み込み、切り抜きスタジオを開く
+ * 選択・撮影された画像ファイルを読み込み、自動切り抜きプレビューを即表示する
  * @param {File} file
  */
 async function handleSelectedFile(file) {
@@ -168,11 +174,13 @@ async function handleSelectedFile(file) {
     return;
   }
 
-  setLoading(true, 'しゃしんを よみこんでるよ...');
+  setLoading(true, 'じどうで きりぬいてるよ...');
   try {
     const sourceCanvas = await loadNormalizedSourceCanvas(file);
-    setLoading(false);
+    // ローディング表示を描画してから重い自動切り抜きを実行
+    await new Promise((r) => requestAnimationFrame(() => r()));
     cutoutEditor.open(sourceCanvas);
+    setLoading(false);
   } catch (err) {
     console.error(err);
     setLoading(false);
