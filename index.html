@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
-  <main class="app-shell">
+  <main id="app-shell" class="app-shell">
     <!-- 水槽キャンバス -->
     <canvas id="aquarium-canvas" aria-label="おえかき すいぞくかんの すいそう"></canvas>
 
@@ -79,30 +79,93 @@
     <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
       <div class="loading-card">
         <div class="spinner" aria-hidden="true"></div>
-        <p id="loading-text">きりぬき してるよ...</p>
+        <p id="loading-text">よみこんでるよ...</p>
       </div>
     </div>
 
-    <!-- 切り抜きプレビュー確認モーダル -->
-    <div id="preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="preview-title">
-      <div class="modal-card">
-        <h2 id="preview-title" class="modal-title">こんな ふうに きりぬけたよ！</h2>
-        <div class="preview-stage">
-          <img id="preview-image" class="preview-image" alt="きりぬいた えの プレビュー">
+    <!-- 2ステップ切り抜きスタジオモーダル -->
+    <div id="cutout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cutout-title">
+      <div class="modal-card modal-card-studio">
+        <h2 id="cutout-title" class="modal-title">① えの まわりを かこんでね</h2>
+
+        <!-- Step 1: かんたん範囲指定（トリミング） -->
+        <div id="step-crop" class="studio-step">
+          <p class="studio-desc">オレンジの まるを うごかして、つくえなどを のぞいて えだけを かこもう！</p>
+          <div class="editor-stage editor-stage-crop">
+            <canvas id="crop-canvas" class="editor-canvas"></canvas>
+          </div>
+          <div class="crop-toolbar">
+            <button type="button" id="rotate-btn" class="tool-chip">↻ 90° まわす</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="crop-cancel-btn" class="modal-btn modal-btn-ghost">やめる</button>
+            <button type="button" id="crop-next-btn" class="modal-btn modal-btn-primary">きりぬく！</button>
+          </div>
         </div>
-        <div class="facing-row">
-          <span class="facing-label">すすむ むき：</span>
-          <button type="button" id="flip-facing-btn" class="pill-btn">
-            <span id="facing-text">みぎむき →</span>
-          </button>
-        </div>
-        <p class="preview-hint">かおが むいている ほうに あわせると、まえむきに およぐよ</p>
-        <div class="modal-actions">
-          <button type="button" id="preview-cancel-btn" class="modal-btn modal-btn-ghost">やりなおす</button>
-          <button type="button" id="preview-confirm-btn" class="modal-btn modal-btn-primary">すいそうに いれる！</button>
+
+        <!-- Step 2: 切り抜き確認・微調整 -->
+        <div id="step-refine" class="studio-step hidden">
+          <div class="editor-stage editor-stage-checker">
+            <canvas id="refine-canvas" class="editor-canvas"></canvas>
+          </div>
+
+          <p id="brush-hint" class="studio-hint">スライダーで ぬきぐあいを ちょうせいできるよ</p>
+
+          <!-- ぬきぐあいスライダー -->
+          <div class="slider-row">
+            <label for="threshold-slider" class="slider-label">ぬきぐあい</label>
+            <span class="slider-edge">よわめ</span>
+            <input id="threshold-slider" type="range" min="10" max="90" value="36" class="range-input">
+            <span class="slider-edge">つよめ</span>
+          </div>
+
+          <!-- 微調整ツールバー（けしごむ・もどす・むき・中の白） -->
+          <div class="refine-tools">
+            <button type="button" id="erase-tool-btn" class="tool-chip">けしごむ</button>
+            <button type="button" id="restore-tool-btn" class="tool-chip">もどすペン</button>
+            <button type="button" id="undo-brush-btn" class="tool-chip" disabled>↶ 1つもどす</button>
+          </div>
+
+          <div class="refine-options">
+            <button type="button" id="flip-facing-btn" class="tool-chip tool-chip-accent">
+              むき：<span id="facing-text">みぎむき →</span>
+            </button>
+            <label class="toggle-chip">
+              <input type="checkbox" id="inner-white-toggle">
+              <span>なかの白もぬく</span>
+            </label>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" id="back-to-crop-btn" class="modal-btn modal-btn-ghost">はんい を なおす</button>
+            <button type="button" id="cutout-confirm-btn" class="modal-btn modal-btn-primary">これで けってい！</button>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- 上にスワイプして水槽へ放り込む発射ステージ -->
+    <section id="launch-stage" class="launch-stage hidden" aria-label="うえに スワイプして すいそうに いれよう">
+      <button type="button" id="launch-cancel-btn" class="launch-cancel-btn" aria-label="やめる">× やめる</button>
+
+      <div class="launch-banner">
+        <p id="launch-prompt-text" class="launch-prompt-text">うえに シュッ！と スワイプしてね</p>
+        <p id="launch-sub-hint" class="launch-sub-hint">えを ゆびで うえへ はじくと すいそうに とびこむよ！</p>
+      </div>
+
+      <div class="launch-arrows" aria-hidden="true">
+        <span class="chevron chevron-1">▲</span>
+        <span class="chevron chevron-2">▲</span>
+        <span class="chevron chevron-3">▲</span>
+      </div>
+
+      <div class="launch-pad">
+        <div id="launch-card" class="launch-card">
+          <img id="launch-image" class="launch-image" alt="すいそうに いれる え" draggable="false">
+        </div>
+        <div class="launch-glow" aria-hidden="true"></div>
+      </div>
+    </section>
 
     <!-- おうちの方へ・プライバシー情報モーダル -->
     <div id="info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
