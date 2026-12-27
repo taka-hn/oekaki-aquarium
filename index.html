@@ -40,10 +40,10 @@
     <section id="empty-guide" class="empty-guide" aria-live="polite">
       <div class="empty-card">
         <p class="empty-headline">かみに かいた えを およがせよう！</p>
-        <p class="empty-desc">したの ボタンから カメラで とると、えが すいそうで およぎだすよ。</p>
+        <p class="empty-desc">したの ボタンから カメラで とるだけで、じどうで きりぬかれて およぎだすよ。</p>
         <ul class="tips-list">
-          <li>あかるい ばしょで、まうえから とると きれい！</li>
-          <li>こい ペンや クレヨンで かくのが おすすめ</li>
+          <li>しろい かみに かいた えを まうえから とろう</li>
+          <li>えんぴつでも クレヨンでも じどうで くっきり！</li>
         </ul>
       </div>
     </section>
@@ -79,18 +79,82 @@
     <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
       <div class="loading-card">
         <div class="spinner" aria-hidden="true"></div>
-        <p id="loading-text">よみこんでるよ...</p>
+        <p id="loading-text">じどうで きりぬいてるよ...</p>
       </div>
     </div>
 
-    <!-- 2ステップ切り抜きスタジオモーダル -->
+    <!-- 1タップ確認 ＆ 必要時のみ開く補正モーダル -->
     <div id="cutout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cutout-title">
       <div class="modal-card modal-card-studio">
-        <h2 id="cutout-title" class="modal-title">① えの まわりを かこんでね</h2>
+        <h2 id="cutout-title" class="modal-title">できたよ！</h2>
 
-        <!-- Step 1: かんたん範囲指定（トリミング） -->
-        <div id="step-crop" class="studio-step">
-          <p class="studio-desc">オレンジの まるを うごかして、つくえなどを のぞいて えだけを かこもう！</p>
+        <!-- メイン：即プレビュー ＆ 1タップ決定画面 -->
+        <div id="step-refine" class="studio-step">
+          <div class="editor-stage editor-stage-ocean">
+            <canvas id="refine-canvas" class="editor-canvas"></canvas>
+          </div>
+
+          <p id="brush-hint" class="studio-hint hidden"></p>
+
+          <!-- かんたん1タップ操作（いろづけ ＋ むき） -->
+          <div class="quick-bar">
+            <div class="tint-row" role="group" aria-label="いろを つける">
+              <span class="quick-label">いろ：</span>
+              <button type="button" class="tint-dot tint-none tint-active" data-tint="none" aria-label="そのまま" title="そのまま">原</button>
+              <button type="button" class="tint-dot tint-coral" data-tint="coral" aria-label="オレンジ" title="オレンジ"></button>
+              <button type="button" class="tint-dot tint-yellow" data-tint="yellow" aria-label="きいろ" title="きいろ"></button>
+              <button type="button" class="tint-dot tint-mint" data-tint="mint" aria-label="みどり" title="みどり"></button>
+              <button type="button" class="tint-dot tint-sky" data-tint="sky" aria-label="みずいろ" title="みずいろ"></button>
+              <button type="button" class="tint-dot tint-pink" data-tint="pink" aria-label="ピンク" title="ピンク"></button>
+            </div>
+            <button type="button" id="flip-facing-btn" class="tool-chip tool-chip-accent">
+              <span id="facing-text">みぎむき →</span>
+            </button>
+          </div>
+
+          <!-- メイン決定ボタン（これだけでOK！） -->
+          <div class="modal-actions">
+            <button type="button" id="preview-cancel-btn" class="modal-btn modal-btn-ghost">やりなおす</button>
+            <button type="button" id="cutout-confirm-btn" class="modal-btn modal-btn-primary">すいそうに いれる！</button>
+          </div>
+
+          <!-- 必要なときだけ開く詳細調整（デフォルト閉じ） -->
+          <button type="button" id="toggle-tweaks-btn" class="tweaks-toggle-btn">
+            うまくきれないとき（こまかく なおす）
+          </button>
+
+          <div id="tweaks-panel" class="tweaks-panel hidden">
+            <div class="slider-row">
+              <label for="threshold-slider" class="slider-label">ぬきぐあい</label>
+              <span class="slider-edge">よわめ</span>
+              <input id="threshold-slider" type="range" min="10" max="90" value="36" class="range-input">
+              <span class="slider-edge">つよめ</span>
+            </div>
+
+            <div class="refine-tools">
+              <button type="button" id="lasso-tool-btn" class="tool-chip">ゆびで かこむ</button>
+              <button type="button" id="erase-tool-btn" class="tool-chip">けしごむ</button>
+              <button type="button" id="restore-tool-btn" class="tool-chip">もどす</button>
+              <button type="button" id="undo-brush-btn" class="tool-chip" disabled>↶ もどる</button>
+            </div>
+
+            <div class="refine-options">
+              <button type="button" id="back-to-crop-btn" class="tool-chip">はんい・かいてん</button>
+              <label class="toggle-chip">
+                <input type="checkbox" id="enhance-toggle" checked>
+                <span>くっきり補正</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="inner-white-toggle">
+                <span>なかの白もぬく</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- サブ：必要なときだけ使う範囲・回転画面 -->
+        <div id="step-crop" class="studio-step hidden">
+          <p class="studio-desc">オレンジの まるを うごかして、えだけを かこんでね</p>
           <div class="editor-stage editor-stage-crop">
             <canvas id="crop-canvas" class="editor-canvas"></canvas>
           </div>
@@ -98,47 +162,8 @@
             <button type="button" id="rotate-btn" class="tool-chip">↻ 90° まわす</button>
           </div>
           <div class="modal-actions">
-            <button type="button" id="crop-cancel-btn" class="modal-btn modal-btn-ghost">やめる</button>
-            <button type="button" id="crop-next-btn" class="modal-btn modal-btn-primary">きりぬく！</button>
-          </div>
-        </div>
-
-        <!-- Step 2: 切り抜き確認・微調整 -->
-        <div id="step-refine" class="studio-step hidden">
-          <div class="editor-stage editor-stage-checker">
-            <canvas id="refine-canvas" class="editor-canvas"></canvas>
-          </div>
-
-          <p id="brush-hint" class="studio-hint">スライダーで ぬきぐあいを ちょうせいできるよ</p>
-
-          <!-- ぬきぐあいスライダー -->
-          <div class="slider-row">
-            <label for="threshold-slider" class="slider-label">ぬきぐあい</label>
-            <span class="slider-edge">よわめ</span>
-            <input id="threshold-slider" type="range" min="10" max="90" value="36" class="range-input">
-            <span class="slider-edge">つよめ</span>
-          </div>
-
-          <!-- 微調整ツールバー（けしごむ・もどす・むき・中の白） -->
-          <div class="refine-tools">
-            <button type="button" id="erase-tool-btn" class="tool-chip">けしごむ</button>
-            <button type="button" id="restore-tool-btn" class="tool-chip">もどすペン</button>
-            <button type="button" id="undo-brush-btn" class="tool-chip" disabled>↶ 1つもどす</button>
-          </div>
-
-          <div class="refine-options">
-            <button type="button" id="flip-facing-btn" class="tool-chip tool-chip-accent">
-              むき：<span id="facing-text">みぎむき →</span>
-            </button>
-            <label class="toggle-chip">
-              <input type="checkbox" id="inner-white-toggle">
-              <span>なかの白もぬく</span>
-            </label>
-          </div>
-
-          <div class="modal-actions">
-            <button type="button" id="back-to-crop-btn" class="modal-btn modal-btn-ghost">はんい を なおす</button>
-            <button type="button" id="cutout-confirm-btn" class="modal-btn modal-btn-primary">これで けってい！</button>
+            <button type="button" id="crop-cancel-btn" class="modal-btn modal-btn-ghost">もどる</button>
+            <button type="button" id="crop-next-btn" class="modal-btn modal-btn-primary">この はんいで きりぬく</button>
           </div>
         </div>
       </div>
