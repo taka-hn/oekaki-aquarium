@@ -15,7 +15,7 @@
 
     <!-- 上部ヘッダー -->
     <header class="top-bar">
-      <div class="title-pill">
+      <button type="button" id="zukan-btn" class="title-pill title-pill-btn" aria-label="ずかんを ひらく">
         <span class="title-icon" aria-hidden="true">
           <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
             <path d="M24 16c-3.5-5-9-7-15-5 1.8 1.8 2.2 3.3 2.2 5s-.4 3.2-2.2 5c6 2 11.5 0 15-5Z" fill="#ffd166" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
@@ -24,16 +24,31 @@
           </svg>
         </span>
         <h1 class="app-title">おえかき すいぞくかん</h1>
-        <span id="creature-count" class="count-badge">0 ひき</span>
-      </div>
-
-      <button type="button" id="info-btn" class="icon-btn" aria-label="おうちの方へ・あんしんせってい">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9"/>
-          <line x1="12" y1="10" x2="12" y2="16"/>
-          <circle cx="12" cy="7" r="0.8" fill="currentColor"/>
-        </svg>
+        <span id="creature-count" class="count-badge">ずかん 0</span>
       </button>
+
+      <div class="top-actions">
+        <button type="button" id="sound-btn" class="icon-btn" aria-label="こうかおん オンオフ">
+          <svg id="sound-on-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+            <path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/>
+          </svg>
+          <svg id="sound-off-icon" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="22" y1="9" x2="16" y2="15"/>
+            <line x1="16" y1="9" x2="22" y2="15"/>
+          </svg>
+        </button>
+
+        <button type="button" id="info-btn" class="icon-btn" aria-label="おうちの方へ・あんしんせってい">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <line x1="12" y1="10" x2="12" y2="16"/>
+            <circle cx="12" cy="7" r="0.8" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <!-- 生き物が0匹のときのガイド -->
@@ -42,8 +57,8 @@
         <p class="empty-headline">かみに かいた えを およがせよう！</p>
         <p class="empty-desc">したの ボタンから カメラで とるだけで、じどうで きりぬかれて およぎだすよ。</p>
         <ul class="tips-list">
-          <li>しろい かみに かいた えを まうえから とろう</li>
-          <li>えんぴつでも クレヨンでも じどうで くっきり！</li>
+          <li>すいそうを タップすると エサが でるよ</li>
+          <li>およいでいる えを <strong>ながおし</strong>すると なまえや さくじょが できるよ</li>
         </ul>
       </div>
     </section>
@@ -88,7 +103,6 @@
       <div class="modal-card modal-card-studio">
         <h2 id="cutout-title" class="modal-title">できたよ！</h2>
 
-        <!-- メイン：即プレビュー ＆ 1タップ決定画面 -->
         <div id="step-refine" class="studio-step">
           <div class="editor-stage editor-stage-ocean">
             <canvas id="refine-canvas" class="editor-canvas"></canvas>
@@ -96,7 +110,6 @@
 
           <p id="brush-hint" class="studio-hint hidden"></p>
 
-          <!-- かんたん1タップ操作（いろづけ ＋ むき） -->
           <div class="quick-bar">
             <div class="tint-row" role="group" aria-label="いろを つける">
               <span class="quick-label">いろ：</span>
@@ -112,13 +125,11 @@
             </button>
           </div>
 
-          <!-- メイン決定ボタン（これだけでOK！） -->
           <div class="modal-actions">
             <button type="button" id="preview-cancel-btn" class="modal-btn modal-btn-ghost">やりなおす</button>
             <button type="button" id="cutout-confirm-btn" class="modal-btn modal-btn-primary">すいそうに いれる！</button>
           </div>
 
-          <!-- 必要なときだけ開く詳細調整（デフォルト閉じ） -->
           <button type="button" id="toggle-tweaks-btn" class="tweaks-toggle-btn">
             うまくきれないとき（こまかく なおす）
           </button>
@@ -152,7 +163,6 @@
           </div>
         </div>
 
-        <!-- サブ：必要なときだけ使う範囲・回転画面 -->
         <div id="step-crop" class="studio-step hidden">
           <p class="studio-desc">オレンジの まるを うごかして、えだけを かこんでね</p>
           <div class="editor-stage editor-stage-crop">
@@ -192,7 +202,74 @@
       </div>
     </section>
 
-    <!-- おうちの方へ・プライバシー情報モーダル -->
+    <!-- おえかき 図鑑（コレクション一覧）モーダル -->
+    <div id="zukan-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="zukan-title">
+      <div class="modal-card modal-card-zukan">
+        <div class="modal-header">
+          <h2 id="zukan-title" class="modal-title">おえかき ずかん</h2>
+          <button type="button" id="zukan-close-btn" class="close-btn" aria-label="とじる">×</button>
+        </div>
+        <p class="zukan-hint">えを タップすると なまえ・おおきさ・さくじょが できるよ（すいそうでの ながおしでもOK）</p>
+        <p id="zukan-empty" class="zukan-empty hidden">まだ いきものが いないよ。カメラで えを とってみよう！</p>
+        <div id="zukan-grid" class="zukan-grid"></div>
+      </div>
+    </div>
+
+    <!-- 生き物 長押し／詳細編集メニューモーダル -->
+    <div id="creature-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="creature-menu-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="creature-menu-title" class="modal-title">いきもの メニュー</h2>
+          <button type="button" id="creature-menu-close-btn" class="close-btn" aria-label="とじる">×</button>
+        </div>
+
+        <div class="menu-preview-box">
+          <img id="menu-creature-image" class="menu-creature-image" alt="えらんだ いきもの">
+          <span id="menu-creature-date" class="menu-date-badge"></span>
+        </div>
+
+        <div class="form-stack">
+          <label class="field-group">
+            <span class="field-label">なまえ</span>
+            <input id="menu-name-input" type="text" maxlength="20" placeholder="例：にじいろざかな" class="text-input">
+          </label>
+
+          <label class="field-group">
+            <span class="field-label">ひとことメモ</span>
+            <input id="menu-memo-input" type="text" maxlength="50" placeholder="例：6さいのときに かいたよ" class="text-input">
+          </label>
+
+          <div class="menu-row">
+            <span class="field-label">おおきさ</span>
+            <div class="size-group">
+              <button type="button" class="tool-chip menu-size-btn" data-size="small">ちいさい</button>
+              <button type="button" class="tool-chip menu-size-btn" data-size="medium">ふつう</button>
+              <button type="button" class="tool-chip menu-size-btn" data-size="large">おおきい</button>
+            </div>
+          </div>
+
+          <div class="menu-row">
+            <button type="button" id="menu-facing-btn" class="tool-chip tool-chip-accent">
+              むき：<span id="menu-facing-text">みぎむき →</span>
+            </button>
+            <label class="toggle-chip">
+              <input type="checkbox" id="menu-visible-toggle" checked>
+              <span>すいそうに だす</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-actions menu-actions-top">
+          <button type="button" id="menu-save-btn" class="modal-btn modal-btn-primary">ほぞんする</button>
+        </div>
+
+        <div class="menu-delete-row">
+          <button type="button" id="menu-delete-btn" class="modal-btn modal-btn-danger-outline">この いきものを けす</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- おうちの方へ・プライバシー＆バックアップモーダル -->
     <div id="info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
       <div class="modal-card">
         <div class="modal-header">
@@ -202,13 +279,32 @@
         <div class="info-body">
           <div class="privacy-box">
             <strong>あんしん設計（完全ローカル動作）</strong>
-            <p>撮影した絵やデータは、すべてお使いの端末のブラウザ内（IndexedDB）だけに保存されます。外部サーバーへの送信や通信は一切行いません。</p>
+            <p>撮影した絵・名前・メモは、すべてお使いの端末のブラウザ内（IndexedDB）だけに保存されます。外部サーバーへの送信は一切行いません。</p>
           </div>
+
+          <div class="howto-box">
+            <strong>あそびかたヒント</strong>
+            <ul>
+              <li>水槽をタップ → エサをあげられます</li>
+              <li>魚をタップ → よろこんで名前が出ます</li>
+              <li>魚を<strong>長押し</strong> → 名前・大きさ変更・個別削除ができます</li>
+            </ul>
+          </div>
+
           <p class="info-stat">
-            いま保存されている生き物：<strong id="info-count">0</strong> ひき
+            保存されている生き物：<strong id="info-count">0</strong> ひき
           </p>
+
+          <div class="backup-zone">
+            <p class="danger-note">端末内バックアップ（機種変更やデータ保全用・外部送信なし）</p>
+            <div class="modal-actions">
+              <button type="button" id="export-backup-btn" class="modal-btn modal-btn-ghost">書き出す</button>
+              <label class="modal-btn modal-btn-ghost backup-import-label" for="import-backup-input">読み込む</label>
+              <input id="import-backup-input" type="file" accept="application/json,.json" class="sr-only">
+            </div>
+          </div>
+
           <div class="danger-zone">
-            <p class="danger-note">データを最初からやり直したい場合は、下のボタンから端末内のデータをすべて削除できます。</p>
             <button type="button" id="clear-all-btn" class="modal-btn modal-btn-danger">すべてのデータを消す</button>
           </div>
         </div>
