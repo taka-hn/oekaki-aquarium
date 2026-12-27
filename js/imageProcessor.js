@@ -1,7 +1,16 @@
 const SOURCE_MAX_DIM = 1400;
-const EDIT_MAX_DIM = 640;
+const EDIT_MAX_DIM = 560;
 const EXPORT_MAX_DIM = 512;
-const CROP_PADDING = 6;
+const CROP_PADDING = 8;
+
+const TINT_PRESETS = {
+  none: null,
+  coral: [255, 172, 138],
+  yellow: [255, 232, 126],
+  mint: [148, 238, 206],
+  sky: [150, 218, 255],
+  pink: [255, 184, 218],
+};
 
 /**
  * 画像ファイルを読み込み、EXIFの回転を補正して描画用キャンバスに変換する
@@ -77,8 +86,6 @@ export async function loadNormalizedSourceCanvas(file) {
 
 /**
  * キャンバスを時計回りに90度回転した新しいキャンバスを返す
- * @param {HTMLCanvasElement} srcCanvas
- * @returns {HTMLCanvasElement}
  */
 export function rotateCanvas90(srcCanvas) {
   const dst = document.createElement('canvas');
@@ -92,12 +99,223 @@ export function rotateCanvas90(srcCanvas) {
 }
 
 /**
- * 領域ごとの「紙の白さ（照明・影ムラ）」を推定し、各ピクセルの「絵らしさスコア」を事前計算する。
- * スマホ撮影の照明ムラ・手の影・暖色ライトによる黄ばみを自動補正するコア処理。
+ * 写真の中から「白い紙（画用紙・ノート）」の領域を自動検出し、
+ * 周りに映り込んだ机やテーブルを自動で除外した正規化クロップ座標 (0..1) を返す。
+ * これによりユーザーの手動トリミングなしで一発切り抜きが可能になる。
+ * @param {HTMLCanvasElement} sourceCanvas
+ * @returns {{ x: number, y: number, w: number, h: number }}
+ */
+export function autoDetectPaperCrop(sourceCanvas) {
+  const maxDetectDim = 240;
+  const scale = Math.min(1, maxDetectDim / Math.max(sourceCanvas.width, sourceCanvas.height));
+  const w = Math.max(16, Math.round(sourceCanvas.width * scale));
+  const h = Math.max(16, Math.round(sourceCanvas.height * scale));
+
+  const tmp = document.createElement('canvas');
+  tmp.width = w;
+  tmp.height = h;
+  const ctx = tmp.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(sourceCanvas, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  const total = w * h;
+  const lum = new Float32Array(total);
+  const sat = new Float32Array(total);
+  const lowSatLums = [];
+
+  for (let p = 0; p < total; p++) {
+    const idx = p * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const s = mx === 0 ? 0 : (mx - mn) / mx;
+    lum[p] = l;
+    sat[p] = s;
+    if (s < 0.38 && (p & 1) === 0) {
+      lowSatLums.push(l);
+    }
+  }
+
+  if (lowSatLums.length < 30) {
+    return { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
+  }
+
+  lowSatLums.sort((a, b) => a - b);
+  const paperPeak = lowSatLums[Math.floor(lowSatLums.length * 0.8)];
+  const paperMinLum = paperPeak * 0.62;
+
+  const isPaper = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    if (sat[p] < 0.38 && lum[p] >= paperMinLum) {
+      isPaper[p] = 1;
+    }
+  }
+
+  // 最大の連結した「紙領域」を抽出
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let bestPixels = null;
+  let bestSize = 0;
+
+  for (let s = 0; s < total; s++) {
+    if (isPaper[s] === 0 || visited[s] === 1) continue;
+    let head = 0;
+    let tail = 0;
+    visited[s] = 1;
+    queue[tail++] = s;
+
+    while (head < tail) {
+      const p = queue[head++];
+      const px = p % w;
+      const py = (p - px) / w;
+      if (px > 0 && isPaper[p - 1] === 1 && visited[p - 1] === 0) { visited[p - 1] = 1; queue[tail++] = p - 1; }
+      if (px < w - 1 && isPaper[p + 1] === 1 && visited[p + 1] === 0) { visited[p + 1] = 1; queue[tail++] = p + 1; }
+      if (py > 0 && isPaper[p - w] === 1 && visited[p - w] === 0) { visited[p - w] = 1; queue[tail++] = p - w; }
+      if (py < h - 1 && isPaper[p + w] === 1 && visited[p + w] === 0) { visited[p + w] = 1; queue[tail++] = p + w; }
+    }
+
+    if (tail > bestSize) {
+      bestSize = tail;
+      bestPixels = queue.slice(0, tail);
+    }
+  }
+
+  if (!bestPixels || bestSize < total * 0.14) {
+    return { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
+  }
+
+  // 各行・各列での紙ピクセル分布から、斜め映り込みや細長いノイズ端を除外した安定した紙矩形を算出
+  const rowCounts = new Int32Array(h);
+  const colCounts = new Int32Array(w);
+  for (let i = 0; i < bestPixels.length; i++) {
+    const p = bestPixels[i];
+    const px = p % w;
+    const py = (p - px) / w;
+    rowCounts[py]++;
+    colCounts[px]++;
+  }
+
+  let maxRow = 0;
+  let maxCol = 0;
+  for (let y = 0; y < h; y++) if (rowCounts[y] > maxRow) maxRow = rowCounts[y];
+  for (let x = 0; x < w; x++) if (colCounts[x] > maxCol) maxCol = colCounts[x];
+
+  const minRowKeep = Math.max(4, Math.floor(maxRow * 0.35));
+  const minColKeep = Math.max(4, Math.floor(maxCol * 0.35));
+
+  let minY = 0;
+  while (minY < h - 1 && rowCounts[minY] < minRowKeep) minY++;
+  let maxY = h - 1;
+  while (maxY > minY && rowCounts[maxY] < minRowKeep) maxY--;
+  let minX = 0;
+  while (minX < w - 1 && colCounts[minX] < minColKeep) minX++;
+  let maxX = w - 1;
+  while (maxX > minX && colCounts[maxX] < minColKeep) maxX--;
+
+  // 紙のフチの影を 3% だけ内側に削る
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  if (bw < w * 0.25 || bh < h * 0.25) {
+    return { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
+  }
+
+  const insetX = Math.max(2, Math.round(bw * 0.03));
+  const insetY = Math.max(2, Math.round(bh * 0.03));
+  const x0 = Math.min(w - 8, minX + insetX) / w;
+  const y0 = Math.min(h - 8, minY + insetY) / h;
+  const x1 = Math.max(minX + insetX + 8, maxX - insetX) / w;
+  const y1 = Math.max(minY + insetY + 8, maxY - insetY) / h;
+
+  return {
+    x: Math.max(0, x0),
+    y: Math.max(0, y0),
+    w: Math.max(0.2, Math.min(1 - x0, x1 - x0)),
+    h: Math.max(0.2, Math.min(1 - y0, y1 - y0)),
+  };
+}
+
+/**
+ * 2パス Chamfer 距離変換による高速・真円に近い膨張 (isDilate=true) / 収縮 (isDilate=false)
+ */
+function morphCircular(fg, w, h, radius, isDilate, dst, distBuf) {
+  const total = w * h;
+  const inf = 1e6;
+  const targetVal = isDilate ? 1 : 0;
+
+  for (let i = 0; i < total; i++) {
+    distBuf[i] = fg[i] === targetVal ? 0 : inf;
+  }
+
+  // Forward pass
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = row + x;
+      let d = distBuf[p];
+      if (d === 0) continue;
+      if (x > 0) {
+        const c = distBuf[p - 1] + 1;
+        if (c < d) d = c;
+      }
+      if (y > 0) {
+        const up = p - w;
+        const c = distBuf[up] + 1;
+        if (c < d) d = c;
+        if (x > 0) {
+          const cd = distBuf[up - 1] + 1.414;
+          if (cd < d) d = cd;
+        }
+        if (x < w - 1) {
+          const cd = distBuf[up + 1] + 1.414;
+          if (cd < d) d = cd;
+        }
+      }
+      distBuf[p] = d;
+    }
+  }
+
+  // Backward pass
+  for (let y = h - 1; y >= 0; y--) {
+    const row = y * w;
+    for (let x = w - 1; x >= 0; x--) {
+      const p = row + x;
+      let d = distBuf[p];
+      if (x < w - 1) {
+        const c = distBuf[p + 1] + 1;
+        if (c < d) d = c;
+      }
+      if (y < h - 1) {
+        const dn = p + w;
+        const c = distBuf[dn] + 1;
+        if (c < d) d = c;
+        if (x < w - 1) {
+          const cd = distBuf[dn + 1] + 1.414;
+          if (cd < d) d = cd;
+        }
+        if (x > 0) {
+          const cd = distBuf[dn - 1] + 1.414;
+          if (cd < d) d = cd;
+        }
+      }
+      distBuf[p] = d;
+      if (isDilate) {
+        dst[p] = d <= radius ? 1 : 0;
+      } else {
+        dst[p] = d > radius ? 1 : 0;
+      }
+    }
+  }
+}
+
+/**
+ * ローカル照明ムラ正規化 ＋ 積分画像ハイパスによる鉛筆線検出
  */
 function analyzePaperIllumination(srcData, width, height) {
-  const gridCols = 14;
-  const gridRows = 14;
+  const gridCols = 10;
+  const gridRows = 10;
   const tileW = width / gridCols;
   const tileH = height / gridRows;
 
@@ -106,7 +324,6 @@ function analyzePaperIllumination(srcData, width, height) {
   const gridB = new Float32Array(gridCols * gridRows);
   const gridConf = new Float32Array(gridCols * gridRows);
 
-  // 各タイル内で明るく低彩度なピクセル（＝紙の領域）の88パーセンタイル色を推定
   for (let gy = 0; gy < gridRows; gy++) {
     const y0 = Math.floor(gy * tileH);
     const y1 = Math.min(height, Math.ceil((gy + 1) * tileH));
@@ -130,19 +347,14 @@ function analyzePaperIllumination(srcData, width, height) {
           const sat = max === 0 ? 0 : (max - min) / max;
           const item = { r, g, b, lum };
           allLums.push(item);
-          if (sat < 0.34) {
-            lowSatSamples.push(item);
-          }
+          if (sat < 0.34) lowSatSamples.push(item);
         }
       }
 
       const pool = lowSatSamples.length >= 4 ? lowSatSamples : allLums;
       const gIdx = gy * gridCols + gx;
       if (pool.length === 0) {
-        gridR[gIdx] = 240;
-        gridG[gIdx] = 240;
-        gridB[gIdx] = 240;
-        gridConf[gIdx] = 0;
+        gridR[gIdx] = 240; gridG[gIdx] = 240; gridB[gIdx] = 240; gridConf[gIdx] = 0;
         continue;
       }
 
@@ -151,25 +363,19 @@ function analyzePaperIllumination(srcData, width, height) {
       const start = Math.max(0, pIdx - 2);
       const end = Math.min(pool.length, pIdx + 3);
 
-      let sr = 0;
-      let sg = 0;
-      let sb = 0;
+      let sr = 0, sg = 0, sb = 0;
       for (let i = start; i < end; i++) {
-        sr += pool[i].r;
-        sg += pool[i].g;
-        sb += pool[i].b;
+        sr += pool[i].r; sg += pool[i].g; sb += pool[i].b;
       }
       const cnt = end - start;
       gridR[gIdx] = sr / cnt;
       gridG[gIdx] = sg / cnt;
       gridB[gIdx] = sb / cnt;
-      // 暗い塗りつぶしタイル（絵の真ん中など）は信頼度を下げ、周囲の紙色から補間されやすくする
       const lum = 0.299 * gridR[gIdx] + 0.587 * gridG[gIdx] + 0.114 * gridB[gIdx];
-      gridConf[gIdx] = lum > 110 ? 1.0 : 0.15;
+      gridConf[gIdx] = lum > 80 ? 1.0 : 0.15;
     }
   }
 
-  // 信頼度付き平滑化（3パス）で、絵の中央部にも自然な照明グラデーションを伝播させる
   for (let pass = 0; pass < 3; pass++) {
     const nextR = new Float32Array(gridR);
     const nextG = new Float32Array(gridG);
@@ -178,10 +384,7 @@ function analyzePaperIllumination(srcData, width, height) {
 
     for (let gy = 0; gy < gridRows; gy++) {
       for (let gx = 0; gx < gridCols; gx++) {
-        let wr = 0;
-        let wg = 0;
-        let wb = 0;
-        let wSum = 0;
+        let wr = 0, wg = 0, wb = 0, wSum = 0;
         for (let dy = -1; dy <= 1; dy++) {
           const ny = gy + dy;
           if (ny < 0 || ny >= gridRows) continue;
@@ -189,37 +392,36 @@ function analyzePaperIllumination(srcData, width, height) {
             const nx = gx + dx;
             if (nx < 0 || nx >= gridCols) continue;
             const nIdx = ny * gridCols + nx;
-            const centerBoost = dx === 0 && dy === 0 ? 1.5 : 1.0;
-            const w = (gridConf[nIdx] + 0.05) * centerBoost;
-            wr += gridR[nIdx] * w;
-            wg += gridG[nIdx] * w;
-            wb += gridB[nIdx] * w;
+            const w = (gridConf[nIdx] + 0.05) * (dx === 0 && dy === 0 ? 1.5 : 1.0);
+            wr += gridR[nIdx] * w; wg += gridG[nIdx] * w; wb += gridB[nIdx] * w;
             wSum += w;
           }
         }
         const idx = gy * gridCols + gx;
-        nextR[idx] = wr / wSum;
-        nextG[idx] = wg / wSum;
-        nextB[idx] = wb / wSum;
+        nextR[idx] = wr / wSum; nextG[idx] = wg / wSum; nextB[idx] = wb / wSum;
         nextC[idx] = Math.min(1, gridConf[idx] + 0.25);
       }
     }
-    gridR.set(nextR);
-    gridG.set(nextG);
-    gridB.set(nextB);
-    gridConf.set(nextC);
+    gridR.set(nextR); gridG.set(nextG); gridB.set(nextB); gridConf.set(nextC);
   }
 
-  // 各ピクセルをローカル紙色で正規化し、「絵らしさスコア (inkScore)」を算出
   const total = width * height;
-  const inkScore = new Float32Array(total);
   const normRgb = new Uint8ClampedArray(total * 3);
+  const normLumArr = new Float32Array(total);
+  const chromaArr = new Float32Array(total);
+
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
 
   for (let y = 0; y < height; y++) {
     const fy = (y + 0.5) / tileH - 0.5;
     const gy0 = Math.max(0, Math.min(gridRows - 1, Math.floor(fy)));
     const gy1 = Math.min(gridRows - 1, gy0 + 1);
     const ty = Math.max(0, Math.min(1, fy - gy0));
+
+    let rowSum = 0;
+    const iRowOff = (y + 1) * stride;
+    const iPrevOff = y * stride;
 
     for (let x = 0; x < width; x++) {
       const fx = (x + 0.5) / tileW - 0.5;
@@ -237,50 +439,66 @@ function analyzePaperIllumination(srcData, width, height) {
       const w01 = (1 - tx) * ty;
       const w11 = tx * ty;
 
-      const paperR = Math.max(55, gridR[i00] * w00 + gridR[i10] * w10 + gridR[i01] * w01 + gridR[i11] * w11);
-      const paperG = Math.max(55, gridG[i00] * w00 + gridG[i10] * w10 + gridG[i01] * w01 + gridG[i11] * w11);
-      const paperB = Math.max(55, gridB[i00] * w00 + gridB[i10] * w10 + gridB[i01] * w01 + gridB[i11] * w11);
+      const paperR = Math.max(45, gridR[i00] * w00 + gridR[i10] * w10 + gridR[i01] * w01 + gridR[i11] * w11);
+      const paperG = Math.max(45, gridG[i00] * w00 + gridG[i10] * w10 + gridG[i01] * w01 + gridG[i11] * w11);
+      const paperB = Math.max(45, gridB[i00] * w00 + gridB[i10] * w10 + gridB[i01] * w01 + gridB[i11] * w11);
 
       const p = y * width + x;
       const idx = p * 4;
-      const r = srcData[idx];
-      const g = srcData[idx + 1];
-      const b = srcData[idx + 2];
-
-      // ローカル紙色で割って白バランス＆影ムラを除去
-      const nr = Math.min(255, (r / paperR) * 255);
-      const ng = Math.min(255, (g / paperG) * 255);
-      const nb = Math.min(255, (b / paperB) * 255);
+      const nr = Math.min(255, (srcData[idx] / paperR) * 255);
+      const ng = Math.min(255, (srcData[idx + 1] / paperG) * 255);
+      const nb = Math.min(255, (srcData[idx + 2] / paperB) * 255);
 
       const nIdx = p * 3;
       normRgb[nIdx] = nr;
       normRgb[nIdx + 1] = ng;
       normRgb[nIdx + 2] = nb;
 
-      const normLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-      const darkness = Math.max(0, 255 - normLum);
+      const lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+      normLumArr[p] = lum;
 
       const maxN = nr > ng ? (nr > nb ? nr : nb) : (ng > nb ? ng : nb);
       const minN = nr < ng ? (nr < nb ? nr : nb) : (ng < nb ? ng : nb);
-      const chroma = maxN - minN;
+      chromaArr[p] = maxN - minN;
 
-      // 暗い線（鉛筆・黒ペン）と鮮やかな色（黄色・水色・ピンク等のクレヨン）の両方を高スコア化
-      inkScore[p] = Math.max(darkness, chroma * 1.45);
+      rowSum += lum;
+      integral[iRowOff + x + 1] = integral[iPrevOff + x + 1] + rowSum;
     }
   }
 
-  return { inkScore, normRgb };
+  const inkScore = new Float32Array(total);
+  const lineDropArr = new Float32Array(total);
+  const rad = 7;
+
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - rad);
+    const y1 = Math.min(height, y + rad + 1);
+    const off0 = y0 * stride;
+    const off1 = y1 * stride;
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.max(0, x - rad);
+      const x1 = Math.min(width, x + rad + 1);
+      const area = (x1 - x0) * (y1 - y0);
+      const localMean = (integral[off1 + x1] - integral[off0 + x1] - integral[off1 + x0] + integral[off0 + x0]) / area;
+
+      const p = y * width + x;
+      const lum = normLumArr[p];
+      const lineDrop = Math.max(0, localMean - lum);
+      lineDropArr[p] = lineDrop;
+
+      const darkness = Math.max(0, 255 - lum);
+      const chroma = chromaArr[p];
+      inkScore[p] = Math.max(darkness * 1.12, chroma * 1.55, lineDrop * 2.15);
+    }
+  }
+
+  return { inkScore, normRgb, normLumArr, chromaArr, lineDropArr };
 }
 
 /**
- * リアルタイム切り抜き・微調整セッション。
- * トリミング済みの画像に対してスライダーや消しゴム／もどすブラシを高速に反映する。
+ * ゼロ手間・一発自動切り抜き ＋ 必要時のみ微調整できるセッションクラス
  */
 export class CutoutSession {
-  /**
-   * @param {HTMLCanvasElement} sourceCanvas
-   * @param {{ x: number, y: number, w: number, h: number }} cropRect 0..1 の正規化クロップ座標
-   */
   constructor(sourceCanvas, cropRect) {
     const sx = Math.max(0, Math.round(cropRect.x * sourceCanvas.width));
     const sy = Math.max(0, Math.round(cropRect.y * sourceCanvas.height));
@@ -305,36 +523,85 @@ export class CutoutSession {
     const analysis = analyzePaperIllumination(this.originalData, this.width, this.height);
     this.inkScore = analysis.inkScore;
     this.normRgb = analysis.normRgb;
+    this.normLumArr = analysis.normLumArr;
+    this.chromaArr = analysis.chromaArr;
+    this.lineDropArr = analysis.lineDropArr;
 
-    // 手動補正マスク: 0=自動, -1=強制けしごむ, 1=強制もどす
-    this.manualMask = new Int8Array(this.width * this.height);
+    // 自由なぞり（ラッソ）用のくっきり下絵キャンバス
+    this.guideCanvas = document.createElement('canvas');
+    this.guideCanvas.width = this.width;
+    this.guideCanvas.height = this.height;
+    this.buildGuideCanvas();
+
+    const total = this.width * this.height;
+    this.manualMask = new Int8Array(total);
+    this.lassoMask = null;
     this.undoStack = [];
 
-    this.threshold = 36; // 0..100 スライダー値（高いほど紙や影を強く抜く）
+    this.threshold = 36; // デフォルト最適値（鉛筆・クレヨン両対応）
     this.removeInnerWhite = false;
+    this.enhanceClean = true;
+    this.tintKey = 'none';
+
     this.resultCanvas = document.createElement('canvas');
     this.resultCanvas.width = this.width;
     this.resultCanvas.height = this.height;
     this.resultCtx = this.resultCanvas.getContext('2d');
 
-    // BFS 再利用バッファ
-    this._queue = new Int32Array(this.width * this.height);
-    this._bgMask = new Uint8Array(this.width * this.height);
-    this._compVisited = new Uint8Array(this.width * this.height);
+    // 円形クロージング用パディング付きバッファ
+    this.closeRadius = Math.max(14, Math.min(28, Math.round(Math.max(this.width, this.height) * 0.058)));
+    this.pad = this.closeRadius + 3;
+    this.pw = this.width + this.pad * 2;
+    this.ph = this.height + this.pad * 2;
+    const pTotal = this.pw * this.ph;
+
+    this._bgMask = new Uint8Array(total);
+    this._inkMask = new Uint8Array(total);
+    this._inkPad = new Uint8Array(total);
+    this._distSmall = new Float32Array(total);
+    this._compVisited = new Uint8Array(total);
+    this._smallQueue = new Int32Array(total);
+
+    this._paddedInk = new Uint8Array(pTotal);
+    this._paddedDilated = new Uint8Array(pTotal);
+    this._paddedOuterBg = new Uint8Array(pTotal);
+    this._paddedFilled = new Uint8Array(pTotal);
+    this._paddedEroded = new Uint8Array(pTotal);
+    this._paddedDist = new Float32Array(pTotal);
+    this._paddedQueue = new Int32Array(pTotal);
 
     this.recompute();
   }
 
-  pushUndoSnapshot() {
-    this.undoStack.push(new Int8Array(this.manualMask));
-    if (this.undoStack.length > 20) {
-      this.undoStack.shift();
+  buildGuideCanvas() {
+    const ctx = this.guideCanvas.getContext('2d');
+    const img = ctx.createImageData(this.width, this.height);
+    const out = img.data;
+    const total = this.width * this.height;
+    for (let p = 0; p < total; p++) {
+      const nIdx = p * 3;
+      const idx = p * 4;
+      out[idx] = this.normRgb[nIdx];
+      out[idx + 1] = this.normRgb[nIdx + 1];
+      out[idx + 2] = this.normRgb[nIdx + 2];
+      out[idx + 3] = 255;
     }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  pushUndoSnapshot() {
+    this.undoStack.push({
+      manualMask: new Int8Array(this.manualMask),
+      lassoMask: this.lassoMask ? new Uint8Array(this.lassoMask) : null,
+    });
+    if (this.undoStack.length > 20) this.undoStack.shift();
   }
 
   undo() {
     if (this.undoStack.length === 0) return false;
-    this.manualMask = this.undoStack.pop();
+    const snap = this.undoStack.pop();
+    this.manualMask = snap.manualMask;
+    this.lassoMask = snap.lassoMask;
     this.recompute();
     return true;
   }
@@ -344,7 +611,7 @@ export class CutoutSession {
   }
 
   setThreshold(value) {
-    this.threshold = Math.max(5, Math.min(95, Number(value)));
+    this.threshold = Math.max(8, Math.min(92, Number(value)));
     this.recompute();
   }
 
@@ -353,9 +620,52 @@ export class CutoutSession {
     this.recompute();
   }
 
-  /**
-   * ブラシストロークで手動けしごむ (-1) / もどす (+1) を適用
-   */
+  setEnhanceClean(enabled) {
+    this.enhanceClean = Boolean(enabled);
+    this.recompute();
+  }
+
+  setTint(tintKey) {
+    this.tintKey = Object.prototype.hasOwnProperty.call(TINT_PRESETS, tintKey) ? tintKey : 'none';
+    this.recompute();
+  }
+
+  applyLassoPolygon(points) {
+    if (!points || points.length < 5) return false;
+    this.pushUndoSnapshot();
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = this.width;
+    maskCanvas.height = this.height;
+    const mctx = maskCanvas.getContext('2d');
+    mctx.fillStyle = '#ffffff';
+    mctx.beginPath();
+    mctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x, points[i].y);
+    mctx.closePath();
+    mctx.fill();
+
+    const data = mctx.getImageData(0, 0, this.width, this.height).data;
+    const mask = new Uint8Array(this.width * this.height);
+    let insideCount = 0;
+    for (let p = 0; p < mask.length; p++) {
+      if (data[p * 4 + 3] > 128) {
+        mask[p] = 1;
+        insideCount++;
+      }
+    }
+
+    if (insideCount < 80) {
+      this.undoStack.pop();
+      return false;
+    }
+
+    this.lassoMask = mask;
+    this.manualMask.fill(0);
+    this.recompute();
+    return true;
+  }
+
   applyBrushStroke(x0, y0, x1, y1, radius, mode) {
     const val = mode === 'erase' ? -1 : 1;
     const dist = Math.hypot(x1 - x0, y1 - y0);
@@ -387,194 +697,142 @@ export class CutoutSession {
     this.recompute();
   }
 
-  /**
-   * 現在のスライダー設定と手動補正マスクから透過画像を再生成する
-   */
   recompute() {
     const w = this.width;
     const h = this.height;
     const total = w * h;
     const ink = this.inkScore;
     const bgMask = this._bgMask;
-    const queue = this._queue;
     bgMask.fill(0);
 
-    // スライダー(5..95)を inkScore しきい値(12..98)へマッピング
-    const scoreCutoff = 8 + this.threshold * 0.95;
+    const scoreCutoff = 10 + this.threshold * 0.9;
 
-    if (this.removeInnerWhite) {
-      // 「なかの白もぬく」ON：スコア未満の領域をすべて背景化
+    if (this.lassoMask) {
       for (let p = 0; p < total; p++) {
-        if (ink[p] < scoreCutoff) {
-          bgMask[p] = 1;
+        bgMask[p] = this.lassoMask[p] === 1 ? 0 : 1;
+      }
+      if (this.removeInnerWhite) {
+        for (let p = 0; p < total; p++) {
+          if (bgMask[p] === 0 && ink[p] < scoreCutoff) bgMask[p] = 1;
         }
       }
+    } else if (this.removeInnerWhite) {
+      for (let p = 0; p < total; p++) {
+        bgMask[p] = ink[p] < scoreCutoff ? 1 : 0;
+      }
+      this.keepMainComponents(bgMask, w, h, 0.008);
     } else {
-      // 通常モード：外周（＋外周5%リング内の紙領域）からフラッドフィルで外側だけ背景化
-      // これにより、輪郭線の中にある白い目玉・白いお腹を保護できる！
-      let head = 0;
-      let tail = 0;
-      const ringMargin = Math.max(3, Math.floor(Math.min(w, h) * 0.04));
+      // ★ パディング付き円形クロージングによる自動一発切り抜き
+      // 鉛筆の薄い線や「開いたしっぽ」でも穴が開かず、輪郭ぴったりに切り抜く！
+      const inkMask = this._inkMask;
+      for (let p = 0; p < total; p++) {
+        inkMask[p] = ink[p] >= scoreCutoff ? 1 : 0;
+      }
 
-      const trySeed = (p) => {
-        if (bgMask[p] === 0 && ink[p] < scoreCutoff) {
-          bgMask[p] = 1;
-          queue[tail++] = p;
+      // 孤立1pxノイズを軽く除去
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const p = row + x;
+          if (inkMask[p] === 0) continue;
+          const n =
+            inkMask[p - w - 1] + inkMask[p - w] + inkMask[p - w + 1] +
+            inkMask[p - 1] + inkMask[p + 1] +
+            inkMask[p + w - 1] + inkMask[p + w] + inkMask[p + w + 1];
+          if (n < 2) inkMask[p] = 0;
         }
-      };
+      }
+
+      // 1) 周囲に透明余白パディングを足したバッファへコピー（画像端に絵が近くても綺麗に閉じる）
+      const pad = this.pad;
+      const pw = this.pw;
+      const ph = this.ph;
+      const pTotal = pw * ph;
+      const paddedInk = this._paddedInk;
+      paddedInk.fill(0);
 
       for (let y = 0; y < h; y++) {
-        const isEdgeRow = y < ringMargin || y >= h - ringMargin;
-        if (isEdgeRow) {
-          for (let x = 0; x < w; x++) {
-            trySeed(y * w + x);
-          }
-        } else {
-          for (let x = 0; x < ringMargin; x++) {
-            trySeed(y * w + x);
-          }
-          for (let x = w - ringMargin; x < w; x++) {
-            trySeed(y * w + x);
-          }
+        const srcRow = y * w;
+        const dstRow = (y + pad) * pw + pad;
+        for (let x = 0; x < w; x++) {
+          paddedInk[dstRow + x] = inkMask[srcRow + x];
         }
       }
+
+      // 2) 円形膨張で輪郭の大きなすき間（開いたしっぽ・ヒレ等）を完全に閉じる
+      const dilated = this._paddedDilated;
+      morphCircular(paddedInk, pw, ph, this.closeRadius, true, dilated, this._paddedDist);
+
+      // 3) パディング外周（確実に0の領域）からフラッドフィルで外側だけマーク
+      const outerBg = this._paddedOuterBg;
+      const queue = this._paddedQueue;
+      outerBg.fill(0);
+      let head = 0;
+      let tail = 0;
+      outerBg[0] = 1;
+      queue[tail++] = 0;
 
       while (head < tail) {
         const p = queue[head++];
-        const px = p % w;
-        const py = (p - px) / w;
-
-        if (px > 0) trySeed(p - 1);
-        if (px < w - 1) trySeed(p + 1);
-        if (py > 0) trySeed(p - w);
-        if (py < h - 1) trySeed(p + w);
+        const px = p % pw;
+        const py = (p - px) / pw;
+        if (px > 0 && outerBg[p - 1] === 0 && dilated[p - 1] === 0) { outerBg[p - 1] = 1; queue[tail++] = p - 1; }
+        if (px < pw - 1 && outerBg[p + 1] === 0 && dilated[p + 1] === 0) { outerBg[p + 1] = 1; queue[tail++] = p + 1; }
+        if (py > 0 && outerBg[p - pw] === 0 && dilated[p - pw] === 0) { outerBg[p - pw] = 1; queue[tail++] = p - pw; }
+        if (py < ph - 1 && outerBg[p + pw] === 0 && dilated[p + pw] === 0) { outerBg[p + pw] = 1; queue[tail++] = p + pw; }
       }
 
-      // フォールバック：外周が机や暗い縁で囲まれていて背景がほぼ抜けなかった場合、
-      // 画像内で最大の「紙らしい領域」を自動検出して背景として透過する
-      if (tail < total * 0.05) {
-        const visited = this._compVisited;
-        visited.fill(0);
-        let bestSeed = -1;
-        let bestSize = 0;
+      // 4) 塗りつぶされた内側 (!outerBg) を同じ半径だけ円形収縮して元の輪郭にピタッと戻す
+      const filled = this._paddedFilled;
+      for (let i = 0; i < pTotal; i++) {
+        filled[i] = outerBg[i] === 0 ? 1 : 0;
+      }
 
-        for (let start = 0; start < total; start++) {
-          if (bgMask[start] === 1 || visited[start] === 1 || ink[start] >= scoreCutoff) continue;
-          let cHead = 0;
-          let cTail = 0;
-          visited[start] = 1;
-          queue[cTail++] = start;
-          while (cHead < cTail) {
-            const p = queue[cHead++];
-            const px = p % w;
-            const py = (p - px) / w;
-            const pushPaper = (np) => {
-              if (visited[np] === 0 && bgMask[np] === 0 && ink[np] < scoreCutoff) {
-                visited[np] = 1;
-                queue[cTail++] = np;
-              }
-            };
-            if (px > 0) pushPaper(p - 1);
-            if (px < w - 1) pushPaper(p + 1);
-            if (py > 0) pushPaper(p - w);
-            if (py < h - 1) pushPaper(p + w);
-          }
-          if (cTail > bestSize) {
-            bestSize = cTail;
-            bestSeed = start;
-          }
-        }
+      const eroded = this._paddedEroded;
+      morphCircular(filled, pw, ph, Math.max(1, this.closeRadius - 1.5), false, eroded, this._paddedDist);
 
-        if (bestSeed >= 0 && bestSize >= total * 0.08) {
-          let fHead = 0;
-          let fTail = 0;
-          bgMask[bestSeed] = 1;
-          queue[fTail++] = bestSeed;
-          while (fHead < fTail) {
-            const p = queue[fHead++];
-            const px = p % w;
-            const py = (p - px) / w;
-            if (px > 0) { const np = p - 1; if (bgMask[np] === 0 && ink[np] < scoreCutoff) { bgMask[np] = 1; queue[fTail++] = np; } }
-            if (px < w - 1) { const np = p + 1; if (bgMask[np] === 0 && ink[np] < scoreCutoff) { bgMask[np] = 1; queue[fTail++] = np; } }
-            if (py > 0) { const np = p - w; if (bgMask[np] === 0 && ink[np] < scoreCutoff) { bgMask[np] = 1; queue[fTail++] = np; } }
-            if (py < h - 1) { const np = p + w; if (bgMask[np] === 0 && ink[np] < scoreCutoff) { bgMask[np] = 1; queue[fTail++] = np; } }
-          }
+      // 5) 元の線 (+2px) と合成して、尖ったヒレやしっぽの先も欠けずに残す
+      const inkPad = this._inkPad;
+      morphCircular(inkMask, w, h, 2.0, true, inkPad, this._distSmall);
+
+      for (let y = 0; y < h; y++) {
+        const dstRow = y * w;
+        const srcRow = (y + pad) * pw + pad;
+        for (let x = 0; x < w; x++) {
+          const p = dstRow + x;
+          const isFg = eroded[srcRow + x] === 1 || inkPad[p] === 1;
+          bgMask[p] = isFg ? 0 : 1;
         }
       }
+
+      // 6) メインの生き物本体を残し、端に残った小さな影・ゴミを自動除去
+      this.keepMainComponents(bgMask, w, h, 0.08);
     }
 
-    // 小さなゴミ（画面の0.25%未満の孤立した影・カス）を自動除去
-    this.removeTinyIslands(bgMask, w, h);
-
-    // 手動補正（けしごむ／もどす）を上書き適用
+    // 手動けしごむ／もどすブラシの反映
     for (let p = 0; p < total; p++) {
       const m = this.manualMask[p];
       if (m === -1) bgMask[p] = 1;
       else if (m === 1) bgMask[p] = 0;
     }
 
-    // 出力 ImageData を合成（白バランス補正を少しだけ混ぜて発色を綺麗に＋境界をソフトフェザー）
-    const out = this.resultCtx.createImageData(w, h);
-    const outData = out.data;
-    const orig = this.originalData;
-    const norm = this.normRgb;
-    const featherBand = 16;
-
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const p = y * w + x;
-        const idx = p * 4;
-
-        if (bgMask[p] === 1) {
-          outData[idx + 3] = 0;
-          continue;
-        }
-
-        // 元の自然な色味(60%) + 照明ムラ補正後の鮮やかな色味(40%)で水中で映える発色に
-        const nIdx = p * 3;
-        outData[idx] = Math.round(orig[idx] * 0.6 + norm[nIdx] * 0.4);
-        outData[idx + 1] = Math.round(orig[idx + 1] * 0.6 + norm[nIdx + 1] * 0.4);
-        outData[idx + 2] = Math.round(orig[idx + 2] * 0.6 + norm[nIdx + 2] * 0.4);
-
-        let alpha = 255;
-
-        // 手動復元でない境界ピクセルは白フチ軽減のため滑らかに半透明化
-        if (this.manualMask[p] !== 1) {
-          const touchesBg =
-            (x > 0 && bgMask[p - 1] === 1) ||
-            (x < w - 1 && bgMask[p + 1] === 1) ||
-            (y > 0 && bgMask[p - w] === 1) ||
-            (y < h - 1 && bgMask[p + w] === 1);
-
-          if (touchesBg && ink[p] < scoreCutoff + featherBand) {
-            const ratio = Math.max(0.18, Math.min(1, (ink[p] - scoreCutoff + 4) / (featherBand + 4)));
-            alpha = Math.round(255 * ratio);
-          }
-        }
-
-        outData[idx + 3] = alpha;
-      }
-    }
-
-    this.resultCtx.putImageData(out, 0, 0);
+    this.renderOutputCanvas(bgMask, scoreCutoff);
   }
 
   /**
-   * 紙のゴミや小さな影の島（総ピクセル数の0.2%未満かつ120px未満）を背景として除去する
+   * 最大パーツとその一定割合以上のパーツだけを残し、細かいゴミ・影のカケラを除去する
    */
-  removeTinyIslands(bgMask, w, h) {
+  keepMainComponents(bgMask, w, h, minRatioOfLargest) {
     const total = w * h;
     const visited = this._compVisited;
-    const queue = this._queue;
+    const queue = this._smallQueue;
     visited.fill(0);
 
-    const minKeepSize = Math.max(36, Math.min(260, Math.floor(total * 0.002)));
-    const components = [];
+    const comps = [];
     let largestSize = 0;
 
     for (let start = 0; start < total; start++) {
       if (bgMask[start] === 1 || visited[start] === 1) continue;
-
       let head = 0;
       let tail = 0;
       visited[start] = 1;
@@ -584,41 +842,124 @@ export class CutoutSession {
         const p = queue[head++];
         const px = p % w;
         const py = (p - px) / w;
-
-        const tryPush = (np) => {
-          if (bgMask[np] === 0 && visited[np] === 0) {
-            visited[np] = 1;
-            queue[tail++] = np;
-          }
-        };
-
-        if (px > 0) tryPush(p - 1);
-        if (px < w - 1) tryPush(p + 1);
-        if (py > 0) tryPush(p - w);
-        if (py < h - 1) tryPush(p + w);
+        if (px > 0 && bgMask[p - 1] === 0 && visited[p - 1] === 0) { visited[p - 1] = 1; queue[tail++] = p - 1; }
+        if (px < w - 1 && bgMask[p + 1] === 0 && visited[p + 1] === 0) { visited[p + 1] = 1; queue[tail++] = p + 1; }
+        if (py > 0 && bgMask[p - w] === 0 && visited[p - w] === 0) { visited[p - w] = 1; queue[tail++] = p - w; }
+        if (py < h - 1 && bgMask[p + w] === 0 && visited[p + w] === 0) { visited[p + w] = 1; queue[tail++] = p + w; }
       }
 
       if (tail > largestSize) largestSize = tail;
-      if (tail < minKeepSize) {
-        components.push(queue.slice(0, tail));
-      }
+      comps.push({ size: tail, pixels: queue.slice(0, tail) });
     }
 
-    // 最大のパーツが十分大きいときだけ小さなゴミを消去
-    if (largestSize >= minKeepSize) {
-      for (const comp of components) {
-        for (let i = 0; i < comp.length; i++) {
-          bgMask[comp[i]] = 1;
+    if (largestSize < 80) return;
+
+    const minKeep = Math.max(60, largestSize * minRatioOfLargest);
+    for (const comp of comps) {
+      if (comp.size < minKeep) {
+        const pxList = comp.pixels;
+        for (let i = 0; i < pxList.length; i++) {
+          bgMask[pxList[i]] = 1;
         }
       }
     }
   }
 
+  renderOutputCanvas(bgMask, scoreCutoff) {
+    const w = this.width;
+    const h = this.height;
+    const out = this.resultCtx.createImageData(w, h);
+    const outData = out.data;
+    const orig = this.originalData;
+    const norm = this.normRgb;
+    const lumArr = this.normLumArr;
+    const chromaArr = this.chromaArr;
+    const lineDropArr = this.lineDropArr;
+    const ink = this.inkScore;
+    const tint = TINT_PRESETS[this.tintKey];
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const p = row + x;
+        const idx = p * 4;
+
+        if (bgMask[p] === 1) {
+          outData[idx + 3] = 0;
+          continue;
+        }
+
+        const nIdx = p * 3;
+        let r;
+        let g;
+        let b;
+
+        if (this.enhanceClean) {
+          r = norm[nIdx];
+          g = norm[nIdx + 1];
+          b = norm[nIdx + 2];
+
+          const lum = lumArr[p];
+          const chroma = chromaArr[p];
+          const lineDrop = lineDropArr[p];
+
+          if (chroma > 22) {
+            const satBoost = 1.28;
+            r = Math.max(0, Math.min(255, lum + (r - lum) * satBoost)) * 0.94;
+            g = Math.max(0, Math.min(255, lum + (g - lum) * satBoost)) * 0.94;
+            b = Math.max(0, Math.min(255, lum + (b - lum) * satBoost)) * 0.94;
+          } else {
+            const strokeStrength = Math.max(255 - lum, lineDrop * 2.1);
+            if (strokeStrength > scoreCutoff * 0.72) {
+              const excess = Math.min(1, (strokeStrength - scoreCutoff * 0.55) / 78);
+              const mul = Math.max(0.12, 1 - excess * 0.86);
+              r *= mul;
+              g *= mul;
+              b *= mul;
+            } else {
+              r = r * 0.25 + 253 * 0.75;
+              g = g * 0.25 + 254 * 0.75;
+              b = b * 0.25 + 255 * 0.75;
+            }
+          }
+        } else {
+          r = orig[idx];
+          g = orig[idx + 1];
+          b = orig[idx + 2];
+        }
+
+        if (tint) {
+          r = (r * tint[0]) / 255;
+          g = (g * tint[1]) / 255;
+          b = (b * tint[2]) / 255;
+        }
+
+        outData[idx] = Math.max(0, Math.min(255, Math.round(r)));
+        outData[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+        outData[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+
+        let alpha = 255;
+        if (this.manualMask[p] !== 1) {
+          let bgAdj = 0;
+          if (x > 0 && bgMask[p - 1] === 1) bgAdj++;
+          if (x < w - 1 && bgMask[p + 1] === 1) bgAdj++;
+          if (y > 0 && bgMask[p - w] === 1) bgAdj++;
+          if (y < h - 1 && bgMask[p + w] === 1) bgAdj++;
+          if (bgAdj >= 2 && ink[p] < scoreCutoff + 18) {
+            alpha = 185;
+          }
+        }
+        outData[idx + 3] = alpha;
+      }
+    }
+
+    this.resultCtx.putImageData(out, 0, 0);
+  }
+
   /**
-   * 切り抜き結果を余白トリミング＆長辺最大512pxの透過PNG Blobとして書き出す
-   * @returns {Promise<{ blob: Blob, width: number, height: number }>}
+   * 切り抜き結果のトリミング済み矩形を取得してプレビューや書き出しに使う
    */
-  async exportCutout() {
+  findTightBounds() {
     const w = this.width;
     const h = this.height;
     const data = this.resultCtx.getImageData(0, 0, w, h).data;
@@ -641,14 +982,22 @@ export class CutoutSession {
       }
     }
 
-    if (maxX < minX || opaqueCount < 80) {
+    return { minX, minY, maxX, maxY, opaqueCount };
+  }
+
+  async exportCutout() {
+    const w = this.width;
+    const h = this.height;
+    const bounds = this.findTightBounds();
+
+    if (bounds.maxX < bounds.minX || bounds.opaqueCount < 80) {
       throw new Error('NO_DRAWING_FOUND');
     }
 
-    const cropX = Math.max(0, minX - CROP_PADDING);
-    const cropY = Math.max(0, minY - CROP_PADDING);
-    const cropW = Math.min(w - cropX, maxX - minX + 1 + CROP_PADDING * 2);
-    const cropH = Math.min(h - cropY, maxY - minY + 1 + CROP_PADDING * 2);
+    const cropX = Math.max(0, bounds.minX - CROP_PADDING);
+    const cropY = Math.max(0, bounds.minY - CROP_PADDING);
+    const cropW = Math.min(w - cropX, bounds.maxX - bounds.minX + 1 + CROP_PADDING * 2);
+    const cropH = Math.min(h - cropY, bounds.maxY - bounds.minY + 1 + CROP_PADDING * 2);
 
     const outScale = Math.min(1, EXPORT_MAX_DIM / Math.max(cropW, cropH));
     const outW = Math.max(1, Math.round(cropW * outScale));
