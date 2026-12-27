@@ -4,8 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta name="theme-color" content="#0b6fa4">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="おえかき水族館">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png">
   <title>おえかき すいぞくかん</title>
   <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -290,6 +296,12 @@
               <li>魚をタップ → よろこんで名前が出ます</li>
               <li>魚を<strong>長押し</strong> → 名前・大きさ変更・個別削除ができます</li>
             </ul>
+          </div>
+
+          <div id="pwa-install-box" class="pwa-box">
+            <strong>ホーム画面に追加（アプリとして使う）</strong>
+            <p id="pwa-install-desc">ホーム画面に追加すると全画面で遊べて、オフラインでも起動でき、描いた絵も消えにくくなります。</p>
+            <button type="button" id="pwa-install-btn" class="modal-btn modal-btn-primary hidden">ホーム画面に ついかする</button>
           </div>
 
           <p class="info-stat">
