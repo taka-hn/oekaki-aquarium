@@ -1,18 +1,30 @@
 import {
   addCreature,
   clearAllCreatures,
+  deleteCreature,
+  exportBackupJson,
   getAllCreatures,
+  getSetting,
+  importBackupJson,
   requestPersistentStorage,
+  setSetting,
+  updateCreature,
 } from './db.js';
 import { loadNormalizedSourceCanvas } from './imageProcessor.js';
 import { CutoutEditor } from './cropEditor.js';
 import { LaunchStage } from './launchStage.js';
 import { AquariumEngine, createSwimProfile } from './aquarium.js';
+import { ZukanController } from './zukan.js';
+import { SoundEffects } from './sound.js';
 
 const elements = {
   appShell: document.getElementById('app-shell'),
   canvas: document.getElementById('aquarium-canvas'),
+  zukanBtn: document.getElementById('zukan-btn'),
   creatureCount: document.getElementById('creature-count'),
+  soundBtn: document.getElementById('sound-btn'),
+  soundOnIcon: document.getElementById('sound-on-icon'),
+  soundOffIcon: document.getElementById('sound-off-icon'),
   emptyGuide: document.getElementById('empty-guide'),
   cameraInput: document.getElementById('camera-input'),
   fileInput: document.getElementById('file-input'),
@@ -23,13 +35,16 @@ const elements = {
   infoModal: document.getElementById('info-modal'),
   infoCloseBtn: document.getElementById('info-close-btn'),
   infoCount: document.getElementById('info-count'),
+  exportBackupBtn: document.getElementById('export-backup-btn'),
+  importBackupInput: document.getElementById('import-backup-input'),
   clearAllBtn: document.getElementById('clear-all-btn'),
   toast: document.getElementById('toast'),
 };
 
-const aquarium = new AquariumEngine(elements.canvas);
+const sound = new SoundEffects();
+const recordMap = new Map(); // id -> IndexedDB creature record
+const imageCache = new Map(); // id -> { img, url }
 let toastTimer = null;
-const activeObjectUrls = [];
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -52,30 +67,105 @@ function setLoading(visible, message = 'よみこんでるよ...') {
   elements.loadingOverlay.classList.toggle('hidden', !visible);
 }
 
+function updateSoundUI() {
+  elements.soundOnIcon.classList.toggle('hidden', !sound.enabled);
+  elements.soundOffIcon.classList.toggle('hidden', sound.enabled);
+}
+
 function updateCounts() {
-  const count = aquarium.creatures.length;
-  elements.creatureCount.textContent = `${count} ひき`;
-  elements.infoCount.textContent = String(count);
-  elements.emptyGuide.classList.toggle('hidden', count > 0);
+  const totalCount = recordMap.size;
+  const tankCount = aquarium.creatures.length;
+  elements.creatureCount.textContent = `ずかん ${totalCount}`;
+  elements.infoCount.textContent = String(totalCount);
+  elements.emptyGuide.classList.toggle('hidden', tankCount > 0 || totalCount > 0);
 }
 
-/**
- * Blob から描画用の HTMLImageElement を生成する
- * @param {Blob} blob
- * @returns {Promise<HTMLImageElement>}
- */
-function blobToImage(blob) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob);
-    activeObjectUrls.push(url);
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('画像の展開に失敗しました'));
-    img.src = url;
+async function getOrCreateImage(record) {
+  if (imageCache.has(record.id)) {
+    return imageCache.get(record.id).img;
+  }
+  const url = URL.createObjectURL(record.imageBlob);
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('画像の展開に失敗しました'));
+    el.src = url;
   });
+  imageCache.set(record.id, { img, url });
+  return img;
 }
 
-// スワイプ発射ステージ
+function releaseImage(id) {
+  const entry = imageCache.get(id);
+  if (entry) {
+    URL.revokeObjectURL(entry.url);
+    imageCache.delete(id);
+  }
+}
+
+// リアル水槽エンジン（エサやり・タップ反応・長押しメニュー連携）
+const aquarium = new AquariumEngine(elements.canvas, {
+  onFoodDrop: () => sound.playPlop(),
+  onEat: () => sound.playEat(),
+  onCreatureTap: () => sound.playBubble(),
+  onCreatureLongPress: (id) => {
+    const rec = recordMap.get(id);
+    if (rec) {
+      zukan.openCreatureMenu(rec);
+    }
+  },
+});
+
+// 図鑑＆長押しメニューコントローラー
+const zukan = new ZukanController(
+  {
+    zukanModal: document.getElementById('zukan-modal'),
+    zukanCloseBtn: document.getElementById('zukan-close-btn'),
+    zukanEmpty: document.getElementById('zukan-empty'),
+    zukanGrid: document.getElementById('zukan-grid'),
+    menuModal: document.getElementById('creature-modal'),
+    menuCloseBtn: document.getElementById('creature-menu-close-btn'),
+    menuImage: document.getElementById('menu-creature-image'),
+    menuDate: document.getElementById('menu-creature-date'),
+    menuNameInput: document.getElementById('menu-name-input'),
+    menuMemoInput: document.getElementById('menu-memo-input'),
+    menuSizeButtons: Array.from(document.querySelectorAll('.menu-size-btn')),
+    menuFacingBtn: document.getElementById('menu-facing-btn'),
+    menuFacingText: document.getElementById('menu-facing-text'),
+    menuVisibleToggle: document.getElementById('menu-visible-toggle'),
+    menuSaveBtn: document.getElementById('menu-save-btn'),
+    menuDeleteBtn: document.getElementById('menu-delete-btn'),
+  },
+  {
+    getRecords: () => Array.from(recordMap.values()),
+    onSave: async (updated) => {
+      await updateCreature(updated);
+      recordMap.set(updated.id, updated);
+
+      const inTank = aquarium.creatures.some((c) => c.id === updated.id);
+      if (updated.visibleInTank === false) {
+        if (inTank) aquarium.removeCreature(updated.id);
+      } else if (inTank) {
+        aquarium.updateCreatureData(updated);
+      } else {
+        const img = await getOrCreateImage(updated);
+        aquarium.addCreature(updated, img, { animateEntry: true });
+      }
+      updateCounts();
+      showToast('ほぞん したよ！');
+    },
+    onDelete: async (id) => {
+      await deleteCreature(id);
+      recordMap.delete(id);
+      aquarium.removeCreature(id);
+      releaseImage(id);
+      updateCounts();
+      showToast('いきものを けしました。');
+    },
+  }
+);
+
+// 上スワイプ発射ステージ
 const launchStage = new LaunchStage(
   {
     stage: document.getElementById('launch-stage'),
@@ -88,6 +178,7 @@ const launchStage = new LaunchStage(
   {
     onLaunch: async ({ creature, splashX, splashY, vx, vy }) => {
       elements.appShell.classList.remove('is-launching');
+      sound.playSplash();
 
       const record = {
         id: createId(),
@@ -104,7 +195,8 @@ const launchStage = new LaunchStage(
 
       try {
         await addCreature(record);
-        const img = await blobToImage(record.imageBlob);
+        recordMap.set(record.id, record);
+        const img = await getOrCreateImage(record);
         aquarium.addCreature(record, img, {
           animateEntry: true,
           startX: splashX,
@@ -113,7 +205,7 @@ const launchStage = new LaunchStage(
           vy,
         });
         updateCounts();
-        showToast('ザブーン！ あたらしい いきものが およぎだしたよ！');
+        showToast('ザブーン！ ながおしで なまえや さくじょも できるよ');
       } catch (err) {
         console.error(err);
         showToast('ほぞんに しっぱいしたよ。端末の あきようりょうを かくにんしてね。', 4000);
@@ -164,10 +256,6 @@ const cutoutEditor = new CutoutEditor(
   }
 );
 
-/**
- * 選択・撮影された画像ファイルを読み込み、自動切り抜きプレビューを即表示する
- * @param {File} file
- */
 async function handleSelectedFile(file) {
   if (!file || !file.type.startsWith('image/')) {
     showToast('がぞうファイルを えらんでね！');
@@ -177,7 +265,6 @@ async function handleSelectedFile(file) {
   setLoading(true, 'じどうで きりぬいてるよ...');
   try {
     const sourceCanvas = await loadNormalizedSourceCanvas(file);
-    // ローディング表示を描画してから重い自動切り抜きを実行
     await new Promise((r) => requestAnimationFrame(() => r()));
     cutoutEditor.open(sourceCanvas);
     setLoading(false);
@@ -190,10 +277,18 @@ async function handleSelectedFile(file) {
 
 async function loadSavedCreatures() {
   try {
+    aquarium.clearCreatures();
+    for (const id of Array.from(imageCache.keys())) {
+      releaseImage(id);
+    }
+    recordMap.clear();
+
     const records = await getAllCreatures();
     for (const record of records) {
-      if (!record.imageBlob || record.visibleInTank === false) continue;
-      const img = await blobToImage(record.imageBlob);
+      if (!record.imageBlob) continue;
+      recordMap.set(record.id, record);
+      if (record.visibleInTank === false) continue;
+      const img = await getOrCreateImage(record);
       aquarium.addCreature(record, img, { animateEntry: false });
     }
     updateCounts();
@@ -207,14 +302,24 @@ function bindEvents() {
   const onInputChange = (event) => {
     const input = event.target;
     const file = input.files && input.files[0];
-    if (file) {
-      handleSelectedFile(file);
-    }
+    if (file) handleSelectedFile(file);
     input.value = '';
   };
 
   elements.cameraInput.addEventListener('change', onInputChange);
   elements.fileInput.addEventListener('change', onInputChange);
+
+  // 図鑑を開く
+  elements.zukanBtn.addEventListener('click', () => zukan.openZukan());
+
+  // 効果音 ON / OFF
+  elements.soundBtn.addEventListener('click', async () => {
+    sound.setEnabled(!sound.enabled);
+    updateSoundUI();
+    await setSetting('soundEnabled', sound.enabled);
+    if (sound.enabled) sound.playBubble();
+    showToast(sound.enabled ? 'こうかおん：オン' : 'こうかおん：オフ', 1800);
+  });
 
   // おうちの方へモーダル
   elements.infoBtn.addEventListener('click', () => {
@@ -232,8 +337,53 @@ function bindEvents() {
     }
   });
 
+  // オフラインバックアップ書き出し
+  elements.exportBackupBtn.addEventListener('click', async () => {
+    if (recordMap.size === 0) {
+      showToast('かきだす データが ありません。');
+      return;
+    }
+    try {
+      const json = await exportBackupJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `oekaki-aquarium-backup-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('バックアップを ほぞんしました！');
+    } catch (err) {
+      console.error(err);
+      showToast('かきだしに しっぱいしました。');
+    }
+  });
+
+  // オフラインバックアップ読み込み
+  elements.importBackupInput.addEventListener('change', async (event) => {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const importedCount = await importBackupJson(text);
+      await loadSavedCreatures();
+      elements.infoModal.classList.add('hidden');
+      showToast(`${importedCount} ひきの データを よみこみました！`);
+    } catch (err) {
+      console.error(err);
+      showToast('バックアップファイルが 正しく読み込めませんでした。', 4000);
+    }
+  });
+
+  // 全データ削除
   elements.clearAllBtn.addEventListener('click', async () => {
-    if (aquarium.creatures.length === 0) {
+    if (recordMap.size === 0) {
       showToast('けす データが ありません。');
       return;
     }
@@ -242,9 +392,10 @@ function bindEvents() {
 
     await clearAllCreatures();
     aquarium.clearCreatures();
-    while (activeObjectUrls.length > 0) {
-      URL.revokeObjectURL(activeObjectUrls.pop());
+    for (const id of Array.from(imageCache.keys())) {
+      releaseImage(id);
     }
+    recordMap.clear();
     updateCounts();
     elements.infoModal.classList.add('hidden');
     showToast('すべての データを けしました。');
@@ -272,14 +423,16 @@ function bindEvents() {
     dragCounter = 0;
     elements.dropOverlay.classList.add('hidden');
     const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-    if (file) {
-      handleSelectedFile(file);
-    }
+    if (file) handleSelectedFile(file);
   });
 }
 
 async function init() {
   bindEvents();
+  const savedSound = await getSetting('soundEnabled', true);
+  sound.setEnabled(savedSound !== false);
+  updateSoundUI();
+
   aquarium.start();
   await requestPersistentStorage();
   await loadSavedCreatures();
