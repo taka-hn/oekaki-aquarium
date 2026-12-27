@@ -1,0 +1,26 @@
+{
+  "name": "おえかき すいぞくかん",
+  "short_name": "おえかき水族館",
+  "description": "紙に描いた絵をカメラで撮ると、その端末の中だけで切り抜かれて水族館を泳ぎ回るアプリ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#063d68",
+  "theme_color": "#0b6fa4",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
