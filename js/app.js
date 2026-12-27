@@ -194,7 +194,7 @@ const launchStage = new LaunchStage(
       };
 
       try {
-        await addCreature(record);
+        // まず画面の水槽へ即座に飛び込ませて泳ぎ出させる（体感を最優先）
         recordMap.set(record.id, record);
         const img = await getOrCreateImage(record);
         aquarium.addCreature(record, img, {
@@ -206,9 +206,12 @@ const launchStage = new LaunchStage(
         });
         updateCounts();
         showToast('ザブーン！ ながおしで なまえや さくじょも できるよ');
+
+        // 端末内 IndexedDB へ永続保存
+        await addCreature(record);
       } catch (err) {
         console.error(err);
-        showToast('ほぞんに しっぱいしたよ。端末の あきようりょうを かくにんしてね。', 4000);
+        showToast('ほぞんに しっぱいしたよ。ほかのタブを とじて ためしてね。', 4000);
       }
     },
     onCancel: () => {
@@ -429,11 +432,13 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  // DB読み込みを待たずに水槽描画を最優先で開始する
+  aquarium.start();
+
   const savedSound = await getSetting('soundEnabled', true);
   sound.setEnabled(savedSound !== false);
   updateSoundUI();
 
-  aquarium.start();
   await requestPersistentStorage();
   await loadSavedCreatures();
 }
