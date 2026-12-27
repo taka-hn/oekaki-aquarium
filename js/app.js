@@ -35,6 +35,9 @@ const elements = {
   infoModal: document.getElementById('info-modal'),
   infoCloseBtn: document.getElementById('info-close-btn'),
   infoCount: document.getElementById('info-count'),
+  pwaInstallBox: document.getElementById('pwa-install-box'),
+  pwaInstallDesc: document.getElementById('pwa-install-desc'),
+  pwaInstallBtn: document.getElementById('pwa-install-btn'),
   exportBackupBtn: document.getElementById('export-backup-btn'),
   importBackupInput: document.getElementById('import-backup-input'),
   clearAllBtn: document.getElementById('clear-all-btn'),
@@ -45,6 +48,7 @@ const sound = new SoundEffects();
 const recordMap = new Map(); // id -> IndexedDB creature record
 const imageCache = new Map(); // id -> { img, url }
 let toastTimer = null;
+let deferredInstallPrompt = null;
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -430,8 +434,62 @@ function bindEvents() {
   });
 }
 
+function setupPwa() {
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+
+  if (isStandalone) {
+    elements.pwaInstallBox.classList.add('hidden');
+  } else {
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    if (isIos) {
+      elements.pwaInstallDesc.textContent =
+        'Safari の共有ボタン（□↑）→「ホーム画面に追加」で、全画面アプリとしてオフラインでも遊べます。';
+    } else {
+      elements.pwaInstallDesc.textContent =
+        'ブラウザメニューの「ホーム画面に追加」または下のボタンから、全画面アプリとして追加できます（オフライン起動対応）。';
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    if (!isStandalone) {
+      elements.pwaInstallBtn.classList.remove('hidden');
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    elements.pwaInstallBox.classList.add('hidden');
+    showToast('ホーム画面に ついか できたよ！');
+  });
+
+  elements.pwaInstallBtn.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    try {
+      await deferredInstallPrompt.userChoice;
+    } catch {
+      // ignore
+    }
+    deferredInstallPrompt = null;
+    elements.pwaInstallBtn.classList.add('hidden');
+  });
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
+        console.warn('Service Worker registration skipped:', err);
+      });
+    });
+  }
+}
+
 async function init() {
   bindEvents();
+  setupPwa();
   // DB読み込みを待たずに水槽描画を最優先で開始する
   aquarium.start();
 
