@@ -4,10 +4,13 @@ import {
   getAllCreatures,
   requestPersistentStorage,
 } from './db.js';
-import { processDrawingFile } from './imageProcessor.js';
+import { loadNormalizedSourceCanvas } from './imageProcessor.js';
+import { CutoutEditor } from './cropEditor.js';
+import { LaunchStage } from './launchStage.js';
 import { AquariumEngine, createSwimProfile } from './aquarium.js';
 
 const elements = {
+  appShell: document.getElementById('app-shell'),
   canvas: document.getElementById('aquarium-canvas'),
   creatureCount: document.getElementById('creature-count'),
   emptyGuide: document.getElementById('empty-guide'),
@@ -16,12 +19,6 @@ const elements = {
   dropOverlay: document.getElementById('drop-overlay'),
   loadingOverlay: document.getElementById('loading-overlay'),
   loadingText: document.getElementById('loading-text'),
-  previewModal: document.getElementById('preview-modal'),
-  previewImage: document.getElementById('preview-image'),
-  flipFacingBtn: document.getElementById('flip-facing-btn'),
-  facingText: document.getElementById('facing-text'),
-  previewCancelBtn: document.getElementById('preview-cancel-btn'),
-  previewConfirmBtn: document.getElementById('preview-confirm-btn'),
   infoBtn: document.getElementById('info-btn'),
   infoModal: document.getElementById('info-modal'),
   infoCloseBtn: document.getElementById('info-close-btn'),
@@ -31,7 +28,6 @@ const elements = {
 };
 
 const aquarium = new AquariumEngine(elements.canvas);
-let pendingCreature = null; // プレビュー確認中の一時データ
 let toastTimer = null;
 const activeObjectUrls = [];
 
@@ -42,7 +38,7 @@ function createId() {
   return `creature-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function showToast(message, duration = 3000) {
+function showToast(message, duration = 3200) {
   elements.toast.textContent = message;
   elements.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
@@ -51,7 +47,7 @@ function showToast(message, duration = 3000) {
   }, duration);
 }
 
-function setLoading(visible, message = 'きりぬき してるよ...') {
+function setLoading(visible, message = 'よみこんでるよ...') {
   elements.loadingText.textContent = message;
   elements.loadingOverlay.classList.toggle('hidden', !visible);
 }
@@ -79,23 +75,91 @@ function blobToImage(blob) {
   });
 }
 
-function updateFacingUI() {
-  if (!pendingCreature) return;
-  elements.facingText.textContent =
-    pendingCreature.facing === 'right' ? 'みぎむき →' : '← ひだりむき';
-}
+// スワイプ発射ステージ
+const launchStage = new LaunchStage(
+  {
+    stage: document.getElementById('launch-stage'),
+    cancelBtn: document.getElementById('launch-cancel-btn'),
+    promptText: document.getElementById('launch-prompt-text'),
+    subHint: document.getElementById('launch-sub-hint'),
+    card: document.getElementById('launch-card'),
+    image: document.getElementById('launch-image'),
+  },
+  {
+    onLaunch: async ({ creature, splashX, splashY, vx, vy }) => {
+      elements.appShell.classList.remove('is-launching');
 
-function closePreviewModal() {
-  if (pendingCreature && pendingCreature.previewUrl) {
-    URL.revokeObjectURL(pendingCreature.previewUrl);
+      const record = {
+        id: createId(),
+        name: '',
+        memo: '',
+        imageBlob: creature.blob,
+        width: creature.width,
+        height: creature.height,
+        facing: creature.facing,
+        swimProfile: createSwimProfile(),
+        visibleInTank: true,
+        createdAt: Date.now(),
+      };
+
+      try {
+        await addCreature(record);
+        const img = await blobToImage(record.imageBlob);
+        aquarium.addCreature(record, img, {
+          animateEntry: true,
+          startX: splashX,
+          startY: splashY,
+          vx,
+          vy,
+        });
+        updateCounts();
+        showToast('ザブーン！ あたらしい いきものが およぎだしたよ！');
+      } catch (err) {
+        console.error(err);
+        showToast('ほぞんに しっぱいしたよ。端末の あきようりょうを かくにんしてね。', 4000);
+      }
+    },
+    onCancel: () => {
+      elements.appShell.classList.remove('is-launching');
+    },
   }
-  pendingCreature = null;
-  elements.previewImage.removeAttribute('src');
-  elements.previewModal.classList.add('hidden');
-}
+);
+
+// 2ステップ切り抜きスタジオ
+const cutoutEditor = new CutoutEditor(
+  {
+    modal: document.getElementById('cutout-modal'),
+    title: document.getElementById('cutout-title'),
+    stepCrop: document.getElementById('step-crop'),
+    stepRefine: document.getElementById('step-refine'),
+    cropCanvas: document.getElementById('crop-canvas'),
+    rotateBtn: document.getElementById('rotate-btn'),
+    cropCancelBtn: document.getElementById('crop-cancel-btn'),
+    cropNextBtn: document.getElementById('crop-next-btn'),
+    refineCanvas: document.getElementById('refine-canvas'),
+    brushHint: document.getElementById('brush-hint'),
+    thresholdSlider: document.getElementById('threshold-slider'),
+    innerWhiteToggle: document.getElementById('inner-white-toggle'),
+    eraseToolBtn: document.getElementById('erase-tool-btn'),
+    restoreToolBtn: document.getElementById('restore-tool-btn'),
+    undoBrushBtn: document.getElementById('undo-brush-btn'),
+    flipFacingBtn: document.getElementById('flip-facing-btn'),
+    facingText: document.getElementById('facing-text'),
+    backToCropBtn: document.getElementById('back-to-crop-btn'),
+    confirmBtn: document.getElementById('cutout-confirm-btn'),
+  },
+  {
+    onComplete: (creature) => {
+      elements.appShell.classList.add('is-launching');
+      launchStage.open(creature);
+    },
+    onCancel: () => {},
+    onError: (msg) => showToast(msg, 4000),
+  }
+);
 
 /**
- * 選択・撮影された画像ファイルを処理してプレビューモーダルを表示する
+ * 選択・撮影された画像ファイルを読み込み、切り抜きスタジオを開く
  * @param {File} file
  */
 async function handleSelectedFile(file) {
@@ -104,65 +168,15 @@ async function handleSelectedFile(file) {
     return;
   }
 
-  setLoading(true, 'きりぬき してるよ...');
-
+  setLoading(true, 'しゃしんを よみこんでるよ...');
   try {
-    const result = await processDrawingFile(file);
-    const previewUrl = URL.createObjectURL(result.blob);
-
-    pendingCreature = {
-      blob: result.blob,
-      width: result.width,
-      height: result.height,
-      facing: 'right',
-      previewUrl,
-    };
-
-    elements.previewImage.src = previewUrl;
-    updateFacingUI();
-    elements.previewModal.classList.remove('hidden');
-  } catch (err) {
-    if (err && err.message === 'NO_DRAWING_FOUND') {
-      showToast('えが うまく みつからなかったよ。あかるい ばしょで こく かいた えを とってみてね！', 4200);
-    } else {
-      console.error(err);
-      showToast('がぞうの とりこみに しっぱいしたよ。もういちど ためしてね。', 3600);
-    }
-  } finally {
+    const sourceCanvas = await loadNormalizedSourceCanvas(file);
     setLoading(false);
-  }
-}
-
-async function confirmPendingCreature() {
-  if (!pendingCreature) return;
-
-  const { blob, width, height, facing } = pendingCreature;
-  const record = {
-    id: createId(),
-    name: '',
-    memo: '',
-    imageBlob: blob,
-    width,
-    height,
-    facing,
-    swimProfile: createSwimProfile(),
-    visibleInTank: true,
-    createdAt: Date.now(),
-  };
-
-  setLoading(true, 'すいそうに いれてるよ...');
-  try {
-    await addCreature(record);
-    const img = await blobToImage(record.imageBlob);
-    aquarium.addCreature(record, img, { animateEntry: true });
-    updateCounts();
-    closePreviewModal();
-    showToast('あたらしい いきものが およぎだしたよ！');
+    cutoutEditor.open(sourceCanvas);
   } catch (err) {
     console.error(err);
-    showToast('ほぞんに しっぱいしたよ。端末の あきようりょうを かくにんしてね。', 4000);
-  } finally {
     setLoading(false);
+    showToast('がぞうの よみこみに しっぱいしたよ。もういちど ためしてね。', 3600);
   }
 }
 
@@ -188,22 +202,11 @@ function bindEvents() {
     if (file) {
       handleSelectedFile(file);
     }
-    // 同じ画像を連続で選んでも change が発火するようにリセット
     input.value = '';
   };
 
   elements.cameraInput.addEventListener('change', onInputChange);
   elements.fileInput.addEventListener('change', onInputChange);
-
-  // プレビュー確認モーダル
-  elements.flipFacingBtn.addEventListener('click', () => {
-    if (!pendingCreature) return;
-    pendingCreature.facing = pendingCreature.facing === 'right' ? 'left' : 'right';
-    updateFacingUI();
-  });
-
-  elements.previewCancelBtn.addEventListener('click', closePreviewModal);
-  elements.previewConfirmBtn.addEventListener('click', confirmPendingCreature);
 
   // おうちの方へモーダル
   elements.infoBtn.addEventListener('click', () => {
@@ -239,7 +242,7 @@ function bindEvents() {
     showToast('すべての データを けしました。');
   });
 
-  // デスクトップ検証・利用向けのドラッグ＆ドロップ対応
+  // デスクトップ向けドラッグ＆ドロップ
   let dragCounter = 0;
   window.addEventListener('dragenter', (event) => {
     event.preventDefault();
