@@ -30,6 +30,7 @@ export class AquariumEngine {
 
     this.creatures = [];
     this.bubbles = [];
+    this.ripples = [];
     this.seaweeds = [];
     this.pebbles = [];
     this.sunbeams = [];
@@ -123,8 +124,29 @@ export class AquariumEngine {
       this.bubbles.push(this.createBubble(bx, by, true));
     }
     // 泡が増えすぎないよう上限管理
-    if (this.bubbles.length > 90) {
-      this.bubbles.splice(18, this.bubbles.length - 90);
+    if (this.bubbles.length > 110) {
+      this.bubbles.splice(18, this.bubbles.length - 110);
+    }
+  }
+
+  /**
+   * 生き物が飛び込んだときの「ザブーン！」波紋＆泡しぶき演出
+   */
+  spawnSplash(x, y) {
+    this.ripples.push(
+      { x, y, r: 12, maxR: 110, alpha: 0.9, lineWidth: 4.5 },
+      { x, y, r: 4, maxR: 74, alpha: 0.75, lineWidth: 3 }
+    );
+    for (let i = 0; i < 24; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = Math.random() * 48;
+      const b = this.createBubble(x + Math.cos(angle) * dist, y + Math.sin(angle) * dist * 0.65, true);
+      b.r = 3 + Math.random() * 8;
+      b.vy = 34 + Math.random() * 68;
+      this.bubbles.push(b);
+    }
+    if (this.bubbles.length > 120) {
+      this.bubbles.splice(18, this.bubbles.length - 120);
     }
   }
 
@@ -139,7 +161,7 @@ export class AquariumEngine {
    * 生き物を水槽に追加する
    * @param {object} record IndexedDB の生き物レコード
    * @param {HTMLImageElement} imageElement 描画用画像
-   * @param {{ animateEntry?: boolean }} [options]
+   * @param {{ animateEntry?: boolean, startX?: number, startY?: number, vx?: number, vy?: number }} [options]
    */
   addCreature(record, imageElement, options = {}) {
     const profile = record.swimProfile || createSwimProfile();
@@ -147,14 +169,25 @@ export class AquariumEngine {
 
     const minY = this.height * profile.depthMin;
     const maxY = this.height * profile.depthMax;
-    const startX = animateEntry
-      ? this.width * (0.28 + Math.random() * 0.44)
-      : this.width * (0.12 + Math.random() * 0.76);
-    const startY = animateEntry
-      ? Math.max(70, this.height * 0.18)
-      : minY + Math.random() * Math.max(40, maxY - minY);
+    const hasCustomStart = typeof options.startX === 'number' && typeof options.startY === 'number';
+    const startX = hasCustomStart
+      ? options.startX
+      : animateEntry
+        ? this.width * (0.28 + Math.random() * 0.44)
+        : this.width * (0.12 + Math.random() * 0.76);
+    const startY = hasCustomStart
+      ? options.startY
+      : animateEntry
+        ? Math.max(70, this.height * 0.18)
+        : minY + Math.random() * Math.max(40, maxY - minY);
 
-    const initialDir = Math.random() < 0.5 ? 1 : -1;
+    const initialVx = typeof options.vx === 'number'
+      ? options.vx
+      : (Math.random() < 0.5 ? 1 : -1) * profile.speed * 0.7;
+    const initialVy = typeof options.vy === 'number'
+      ? options.vy
+      : animateEntry ? 55 : (Math.random() - 0.5) * 14;
+    const initialDir = initialVx >= 0 ? 1 : -1;
 
     const swimmer = {
       id: record.id,
@@ -166,20 +199,24 @@ export class AquariumEngine {
       profile,
       x: startX,
       y: startY,
-      vx: initialDir * profile.speed * 0.7,
-      vy: animateEntry ? 55 : (Math.random() - 0.5) * 14,
+      vx: initialVx,
+      vy: initialVy,
       targetX: this.pickTargetX(),
       targetY: this.pickTargetY(profile),
       retargetTimer: 2 + Math.random() * 4,
       phase: Math.random() * Math.PI * 2,
       flipScale: initialDir, // 進行方向（1: 右向き移動, -1: 左向き移動）
-      entryScale: animateEntry ? 0.15 : 1,
+      entryScale: animateEntry ? (hasCustomStart ? 0.82 : 0.15) : 1,
     };
 
     this.creatures.push(swimmer);
 
     if (animateEntry) {
-      this.spawnBubbleBurst(startX, startY, 12);
+      if (hasCustomStart) {
+        this.spawnSplash(startX, startY);
+      } else {
+        this.spawnBubbleBurst(startX, startY, 12);
+      }
     }
   }
 
@@ -239,6 +276,16 @@ export class AquariumEngine {
           b.y = this.height - 30 + Math.random() * 20;
           b.x = Math.random() * this.width;
         }
+      }
+    }
+
+    // 着水波紋の更新
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.r += 160 * dt;
+      rp.alpha -= 1.45 * dt;
+      if (rp.alpha <= 0 || rp.r >= rp.maxR) {
+        this.ripples.splice(i, 1);
       }
     }
 
@@ -335,8 +382,24 @@ export class AquariumEngine {
     // 6. 泳ぐ生き物たち
     this.drawCreatures(ctx);
 
-    // 7. 泡（手前）
+    // 7. 着水波紋リング
+    this.drawRipples(ctx);
+
+    // 8. 泡（手前）
     this.drawBubbles(ctx);
+  }
+
+  drawRipples(ctx) {
+    if (this.ripples.length === 0) return;
+    ctx.save();
+    for (const rp of this.ripples) {
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.55, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${Math.max(0, rp.alpha)})`;
+      ctx.lineWidth = rp.lineWidth;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   drawSunbeams(ctx, w, h) {
