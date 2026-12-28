@@ -48,6 +48,8 @@ body {
 
 .app-shell.is-launching .top-bar,
 .app-shell.is-launching .action-bar,
+.app-shell.is-launching .food-bar,
+.app-shell.is-launching .challenge-bar,
 .app-shell.is-launching .empty-guide {
   opacity: 0;
   pointer-events: none;
@@ -233,6 +235,243 @@ body {
   font-size: 0.84rem;
   line-height: 1.6;
   color: var(--text-main);
+}
+
+/* 30s Feeding Challenge Bar & HUD */
+.challenge-bar {
+  position: absolute;
+  top: max(62px, calc(env(safe-area-inset-top) + 52px));
+  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 0.2s ease;
+}
+
+.challenge-start-btn {
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid rgba(255, 224, 130, 0.78);
+  background: rgba(8, 56, 94, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff8dc;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 12px rgba(4, 28, 52, 0.25);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.challenge-start-btn:active {
+  transform: scale(0.95);
+}
+
+.challenge-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 44, 78, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 224, 130, 0.8);
+  color: #ffffff;
+  pointer-events: auto;
+  box-shadow: 0 6px 18px rgba(4, 28, 52, 0.32);
+}
+
+.hud-pill {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.hud-time {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.hud-score {
+  background: rgba(255, 209, 102, 0.94);
+  color: #133c55;
+}
+
+.hud-combo {
+  background: linear-gradient(180deg, #ff7b54 0%, #e84545 100%);
+  color: #ffffff;
+}
+
+.hud-stop-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Food Palette & Shower Bar */
+.food-bar {
+  position: absolute;
+  bottom: max(82px, calc(env(safe-area-inset-bottom) + 68px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(96vw, 490px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 0.2s ease;
+}
+
+.food-palette {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(6, 42, 74, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  pointer-events: auto;
+  box-shadow: 0 6px 16px rgba(4, 28, 52, 0.26);
+}
+
+.food-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-family: inherit;
+  font-size: 0.66rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.food-btn:active {
+  transform: scale(0.94);
+}
+
+.food-btn.food-btn-active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #133c55;
+  box-shadow: 0 2px 8px rgba(4, 28, 52, 0.25);
+}
+
+.food-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  display: inline-block;
+}
+
+.food-dot-normal {
+  background: #ffcf56;
+}
+
+.food-dot-dash {
+  background: #ff5a5f;
+}
+
+.food-dot-float {
+  background: #ff99cc;
+}
+
+.food-dot-rainbow {
+  background: conic-gradient(#ff6b6b, #ffd93d, #6bcb77, #4d96ff, #c77dff, #ff6b6b);
+}
+
+.shower-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 245, 190, 0.92);
+  background: linear-gradient(180deg, #ffca3a 0%, #ff8c42 100%);
+  color: #133c55;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 900;
+  cursor: pointer;
+  pointer-events: auto;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(4, 28, 52, 0.3);
+  transition: transform 0.12s ease, opacity 0.2s ease;
+}
+
+.shower-btn:active {
+  transform: scale(0.94);
+}
+
+.shower-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Challenge Result Modal */
+.modal-card-result {
+  text-align: center;
+}
+
+.record-badge {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 4px 14px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #ff8c42, #ffcf56);
+  color: #133c55;
+  font-size: 0.84rem;
+  font-weight: 900;
+}
+
+.result-score-box {
+  margin: 8px 0 16px;
+  padding: 16px 12px;
+  border-radius: 18px;
+  background: rgba(50, 181, 229, 0.14);
+  border: 1.5px solid rgba(30, 150, 200, 0.28);
+}
+
+.result-main-score {
+  font-size: 2.3rem;
+  font-weight: 900;
+  color: var(--primary-dark);
+  line-height: 1.1;
+}
+
+.result-main-score span {
+  font-size: 1rem;
+  color: var(--text-main);
+}
+
+.result-sub {
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-sub);
 }
 
 /* Bottom Action Bar */
