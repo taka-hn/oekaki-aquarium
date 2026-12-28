@@ -22,6 +22,17 @@ const elements = {
   canvas: document.getElementById('aquarium-canvas'),
   zukanBtn: document.getElementById('zukan-btn'),
   creatureCount: document.getElementById('creature-count'),
+  themeBtn: document.getElementById('theme-btn'),
+  themeDayIcon: document.getElementById('theme-day-icon'),
+  themeNightIcon: document.getElementById('theme-night-icon'),
+  themeModal: document.getElementById('theme-modal'),
+  themeCloseBtn: document.getElementById('theme-close-btn'),
+  timeDayBtn: document.getElementById('time-day-btn'),
+  timeNightBtn: document.getElementById('time-night-btn'),
+  oceanCards: Array.from(document.querySelectorAll('.ocean-card')),
+  thumbKanagawa: document.getElementById('thumb-kanagawa'),
+  thumbOkinawa: document.getElementById('thumb-okinawa'),
+  thumbAustralia: document.getElementById('thumb-australia'),
   soundBtn: document.getElementById('sound-btn'),
   soundOnIcon: document.getElementById('sound-on-icon'),
   soundOffIcon: document.getElementById('sound-off-icon'),
@@ -44,11 +55,19 @@ const elements = {
   toast: document.getElementById('toast'),
 };
 
+const OCEAN_LABELS = {
+  kanagawa: 'かながわの うみ',
+  okinawa: 'おきなわの うみ',
+  australia: 'オーストラリアの うみ',
+};
+
 const sound = new SoundEffects();
 const recordMap = new Map(); // id -> IndexedDB creature record
 const imageCache = new Map(); // id -> { img, url }
 let toastTimer = null;
 let deferredInstallPrompt = null;
+let currentOcean = 'okinawa';
+let currentTimeOfDay = 'day';
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -74,6 +93,45 @@ function setLoading(visible, message = 'よみこんでるよ...') {
 function updateSoundUI() {
   elements.soundOnIcon.classList.toggle('hidden', !sound.enabled);
   elements.soundOffIcon.classList.toggle('hidden', sound.enabled);
+}
+
+function updateThemeUI() {
+  const isNight = currentTimeOfDay === 'night';
+  elements.themeDayIcon.classList.toggle('hidden', isNight);
+  elements.themeNightIcon.classList.toggle('hidden', !isNight);
+
+  elements.timeDayBtn.classList.toggle('time-btn-active', !isNight);
+  elements.timeNightBtn.classList.toggle('time-btn-active', isNight);
+  elements.timeNightBtn.classList.add('time-btn-night');
+
+  for (const card of elements.oceanCards) {
+    card.classList.toggle('ocean-card-active', card.dataset.ocean === currentOcean);
+  }
+
+  // サムネイルも昼・夜に連動して切替
+  elements.thumbKanagawa.src = `./assets/bg/kanagawa-${currentTimeOfDay}.jpg`;
+  elements.thumbOkinawa.src = `./assets/bg/okinawa-${currentTimeOfDay}.jpg`;
+  elements.thumbAustralia.src = `./assets/bg/australia-${currentTimeOfDay}.jpg`;
+
+  // ブラウザ上部バーの色も昼・夜に合わせて自然に変化
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', isNight ? '#051d3a' : '#0b6fa4');
+  }
+}
+
+async function applyTheme(ocean, timeOfDay, notify = false) {
+  currentOcean = ocean;
+  currentTimeOfDay = timeOfDay;
+  aquarium.setTheme(ocean, timeOfDay);
+  updateThemeUI();
+  await setSetting('oceanTheme', ocean);
+  await setSetting('timeOfDay', timeOfDay);
+  if (notify) {
+    const label = OCEAN_LABELS[ocean] || '';
+    const timeLabel = timeOfDay === 'night' ? 'よる' : 'ひる';
+    showToast(`${label}（${timeLabel}）に したよ！`, 2000);
+  }
 }
 
 function updateCounts() {
@@ -319,6 +377,41 @@ function bindEvents() {
   // 図鑑を開く
   elements.zukanBtn.addEventListener('click', () => zukan.openZukan());
 
+  // 海・昼夜テーマモーダル
+  elements.themeBtn.addEventListener('click', () => {
+    updateThemeUI();
+    elements.themeModal.classList.remove('hidden');
+  });
+
+  elements.themeCloseBtn.addEventListener('click', () => {
+    elements.themeModal.classList.add('hidden');
+  });
+
+  elements.themeModal.addEventListener('click', (event) => {
+    if (event.target === elements.themeModal) {
+      elements.themeModal.classList.add('hidden');
+    }
+  });
+
+  elements.timeDayBtn.addEventListener('click', () => {
+    sound.playPlop();
+    applyTheme(currentOcean, 'day', true);
+  });
+
+  elements.timeNightBtn.addEventListener('click', () => {
+    sound.playPlop();
+    applyTheme(currentOcean, 'night', true);
+  });
+
+  for (const card of elements.oceanCards) {
+    card.addEventListener('click', () => {
+      const ocean = card.dataset.ocean || 'okinawa';
+      sound.playBubble();
+      applyTheme(ocean, currentTimeOfDay, true);
+      elements.themeModal.classList.add('hidden');
+    });
+  }
+
   // 効果音 ON / OFF
   elements.soundBtn.addEventListener('click', async () => {
     sound.setEnabled(!sound.enabled);
@@ -490,6 +583,15 @@ function setupPwa() {
 async function init() {
   bindEvents();
   setupPwa();
+
+  // 保存されていた海テーマ・昼夜・音量を即座に復元（localStorageなので高速・非ブロッキング）
+  const savedOcean = await getSetting('oceanTheme', 'okinawa');
+  const savedTime = await getSetting('timeOfDay', 'day');
+  currentOcean = ['kanagawa', 'okinawa', 'australia'].includes(savedOcean) ? savedOcean : 'okinawa';
+  currentTimeOfDay = savedTime === 'night' ? 'night' : 'day';
+  aquarium.setTheme(currentOcean, currentTimeOfDay);
+  updateThemeUI();
+
   // DB読み込みを待たずに水槽描画を最優先で開始する
   aquarium.start();
 
