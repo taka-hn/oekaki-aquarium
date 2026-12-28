@@ -183,6 +183,7 @@ export async function exportBackupJson() {
       height: r.height,
       facing: r.facing || 'right',
       swimProfile: r.swimProfile,
+      eatCount: Number(r.eatCount) || 0,
       visibleInTank: r.visibleInTank !== false,
       createdAt: r.createdAt || Date.now(),
       imageDataUrl,
@@ -214,6 +215,7 @@ export async function importBackupJson(jsonText) {
       height: item.height || 150,
       facing: item.facing === 'left' ? 'left' : 'right',
       swimProfile: item.swimProfile || null,
+      eatCount: Number(item.eatCount) || 0,
       visibleInTank: item.visibleInTank !== false,
       createdAt: item.createdAt || Date.now(),
     });
