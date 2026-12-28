@@ -1,3 +1,5 @@
+import { getGrowthRank } from './aquarium.js';
+
 const SIZE_SCALES = {
   small: 0.72,
   medium: 1.0,
@@ -9,6 +11,15 @@ function scaleToSizeKey(scale) {
   if (scale < 0.85) return 'small';
   if (scale > 1.2) return 'large';
   return 'medium';
+}
+
+function formatGrowthBadge(eatCount) {
+  const n = Number(eatCount) || 0;
+  const rank = getGrowthRank(n);
+  if (rank >= 3) return `👑 きん (${n}かい)`;
+  if (rank === 2) return `👑 ぎん (${n}かい)`;
+  if (rank === 1) return `⭐ (${n}かい)`;
+  return `🍽 ${n}かい`;
 }
 
 function formatDateJa(ts) {
@@ -102,7 +113,7 @@ export class ZukanController {
 
       const dateEl = document.createElement('div');
       dateEl.className = 'zukan-date';
-      dateEl.textContent = formatDateJa(rec.createdAt);
+      dateEl.textContent = `${formatGrowthBadge(rec.eatCount)} ・ ${formatDateJa(rec.createdAt)}`;
 
       card.appendChild(thumbWrap);
       card.appendChild(nameEl);
@@ -132,7 +143,7 @@ export class ZukanController {
       this.dom.menuImage.src = this.activePreviewUrl;
     }
 
-    this.dom.menuDate.textContent = formatDateJa(record.createdAt);
+    this.dom.menuDate.textContent = `${formatGrowthBadge(record.eatCount)} ・ ${formatDateJa(record.createdAt)}`;
     this.dom.menuNameInput.value = record.name || '';
     this.dom.menuMemoInput.value = record.memo || '';
     this.dom.menuVisibleToggle.checked = record.visibleInTank !== false;
