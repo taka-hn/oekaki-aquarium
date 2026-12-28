@@ -41,15 +41,14 @@ export class AquariumEngine {
     this.sparkles = [];
     this.floatingLabels = [];
 
-    // リアル水槽の背景写真（ローカルアセット・外部通信なし）
+    // リアル水槽の背景写真（3つの海 × 昼・夜、ローカルアセット・外部通信なし）
+    this.ocean = 'okinawa';
+    this.timeOfDay = 'day';
+    this.bgCache = new Map();
     this.bgImage = null;
-    this.bgLoaded = false;
-    const bgImg = new Image();
-    bgImg.onload = () => {
-      this.bgImage = bgImg;
-      this.bgLoaded = true;
-    };
-    bgImg.src = './assets/bg-aquarium.jpg';
+    this.prevBgImage = null;
+    this.bgFadeProgress = 1;
+    this.setTheme('okinawa', 'day');
 
     // リアル水槽の環境要素
     this.marineSnow = [];
@@ -79,6 +78,43 @@ export class AquariumEngine {
     window.addEventListener('pointerup', this._onPointerUp);
     window.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  /**
+   * 海のテーマ（kanagawa / okinawa / australia）と時間帯（day / night）を滑らかに切り替える
+   * @param {'kanagawa'|'okinawa'|'australia'} ocean
+   * @param {'day'|'night'} timeOfDay
+   */
+  setTheme(ocean, timeOfDay) {
+    const validOcean = ['kanagawa', 'okinawa', 'australia'].includes(ocean) ? ocean : 'okinawa';
+    const validTime = timeOfDay === 'night' ? 'night' : 'day';
+    this.ocean = validOcean;
+    this.timeOfDay = validTime;
+
+    const key = `${validOcean}-${validTime}`;
+    const url = `./assets/bg/${key}.jpg`;
+
+    const applyImage = (img) => {
+      // 読み込み完了時点でも同じテーマが選択されていればクロスフェード適用
+      if (`${this.ocean}-${this.timeOfDay}` !== key) return;
+      if (this.bgImage === img) return;
+      this.prevBgImage = this.bgImage;
+      this.bgImage = img;
+      this.bgFadeProgress = this.prevBgImage ? 0 : 1;
+    };
+
+    const cached = this.bgCache.get(key);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      applyImage(cached);
+      return;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      this.bgCache.set(key, img);
+      applyImage(img);
+    };
+    img.src = url;
   }
 
   resize() {
@@ -426,6 +462,14 @@ export class AquariumEngine {
   }
 
   update(dt) {
+    // 背景クロスフェード補間
+    if (this.bgFadeProgress < 1) {
+      this.bgFadeProgress = Math.min(1, this.bgFadeProgress + dt * 1.6);
+      if (this.bgFadeProgress >= 1) {
+        this.prevBgImage = null;
+      }
+    }
+
     // エアレーション泡（左右の岩陰から自然に上昇）
     this.airStoneTimer -= dt;
     if (this.airStoneTimer <= 0) {
@@ -622,31 +666,38 @@ export class AquariumEngine {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
+    const isNight = this.timeOfDay === 'night';
 
-    // 1. リアルな水中サンゴ礁・砂地の背景写真（読込前は海のグラデーションでフォールバック）
-    if (this.bgLoaded && this.bgImage) {
-      this.drawPhotoBackground(ctx, w, h);
+    // 1. リアルな水中背景写真（クロスフェード対応・読込前は海のグラデーション）
+    if (this.bgImage || this.prevBgImage) {
+      this.drawPhotoBackground(ctx, w, h, isNight);
     } else {
       const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-      bgGrad.addColorStop(0, '#44cff0');
-      bgGrad.addColorStop(0.2, '#1da4da');
-      bgGrad.addColorStop(0.6, '#0c6ca5');
-      bgGrad.addColorStop(1, '#042a4d');
+      if (isNight) {
+        bgGrad.addColorStop(0, '#0c355e');
+        bgGrad.addColorStop(0.5, '#072242');
+        bgGrad.addColorStop(1, '#031124');
+      } else {
+        bgGrad.addColorStop(0, '#44cff0');
+        bgGrad.addColorStop(0.2, '#1da4da');
+        bgGrad.addColorStop(0.6, '#0c6ca5');
+        bgGrad.addColorStop(1, '#042a4d');
+      }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 2. ゆらめく光のカーテン（写真の上に重なる動きのある光）
-    this.drawSunbeams(ctx, w, h);
+    // 2. ゆらめく光のカーテン（昼は太陽光、夜は月光）
+    this.drawSunbeams(ctx, w, h, isNight);
 
-    // 3. マリンスノー（水中浮遊粒子）
-    this.drawMarineSnow(ctx);
+    // 3. マリンスノー（夜はほんのり青白く光る夜光虫風）
+    this.drawMarineSnow(ctx, isNight);
 
     // 4. エサ
     this.drawFoods(ctx);
 
     // 5. 泳ぐ生き物たち
-    this.drawCreatures(ctx);
+    this.drawCreatures(ctx, isNight);
 
     // 6. 長押しリング・波紋・キラキラ・泡・名前吹き出し
     this.drawLongPressRing(ctx, now);
@@ -656,43 +707,59 @@ export class AquariumEngine {
     this.drawFloatingLabels(ctx);
 
     // 7. 水槽ガラスのうっすらビネット
-    this.drawTankVignette(ctx, w, h);
+    this.drawTankVignette(ctx, w, h, isNight);
   }
 
-  /**
-   * リアルな水中写真をスマホ縦・タブレット横のどちらにも美しくカバー描画し、
-   * わずかな水中のゆらぎ（呼吸するようなスローモーション）を加える
-   */
-  drawPhotoBackground(ctx, w, h) {
-    const img = this.bgImage;
+  drawSingleBgCover(ctx, img, w, h, alpha) {
     const iw = img.naturalWidth || img.width;
     const ih = img.naturalHeight || img.height;
     if (!iw || !ih) return;
 
-    // 水中の微細なゆらぎ用に 1.03 倍でカバー配置
     const baseScale = Math.max(w / iw, h / ih) * 1.03;
     const dw = iw * baseScale;
     const dh = ih * baseScale;
 
     const driftX = Math.sin(this.elapsed * 0.22) * 5;
     const driftY = Math.cos(this.elapsed * 0.18) * 3;
-
-    // 縦長画面でも水面の光と海底のサンゴ・砂地がバランスよく収まるアンカー位置
     const dx = (w - dw) * 0.5 + driftX;
     const dy = (h - dh) * 0.52 + driftY;
 
+    ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.restore();
+  }
 
-    // 絵が水中でより見やすく映えるように、中央〜上部へほんのり透明感のある青ベール
+  /**
+   * リアルな水中写真をスマホ縦・タブレット横のどちらにも美しくカバー描画し、
+   * テーマ切替時のクロスフェードと水中の微細なゆらぎを加える
+   */
+  drawPhotoBackground(ctx, w, h, isNight) {
+    if (this.prevBgImage && this.bgFadeProgress < 1) {
+      this.drawSingleBgCover(ctx, this.prevBgImage, w, h, 1);
+      if (this.bgImage) {
+        this.drawSingleBgCover(ctx, this.bgImage, w, h, this.bgFadeProgress);
+      }
+    } else if (this.bgImage) {
+      this.drawSingleBgCover(ctx, this.bgImage, w, h, 1);
+    }
+
+    // 絵が水中でより見やすく映えるように、時間帯に合わせた透明ベールを重ねる
     const tint = ctx.createLinearGradient(0, 0, 0, h);
-    tint.addColorStop(0, 'rgba(6, 56, 94, 0.14)');
-    tint.addColorStop(0.5, 'rgba(6, 62, 104, 0.08)');
-    tint.addColorStop(1, 'rgba(3, 30, 56, 0.18)');
+    if (isNight) {
+      tint.addColorStop(0, 'rgba(5, 22, 48, 0.16)');
+      tint.addColorStop(0.55, 'rgba(4, 18, 42, 0.12)');
+      tint.addColorStop(1, 'rgba(2, 10, 26, 0.24)');
+    } else {
+      tint.addColorStop(0, 'rgba(6, 56, 94, 0.12)');
+      tint.addColorStop(0.5, 'rgba(6, 62, 104, 0.06)');
+      tint.addColorStop(1, 'rgba(3, 30, 56, 0.16)');
+    }
     ctx.fillStyle = tint;
     ctx.fillRect(0, 0, w, h);
   }
 
-  drawSunbeams(ctx, w, h) {
+  drawSunbeams(ctx, w, h, isNight) {
     ctx.save();
     for (const beam of this.sunbeams) {
       const sway = Math.sin(this.elapsed * 0.55 + beam.phase) * 26;
@@ -702,9 +769,15 @@ export class AquariumEngine {
       const pulse = 0.85 + 0.15 * Math.sin(this.elapsed * 1.1 + beam.phase);
 
       const grad = ctx.createLinearGradient(topX, 0, topX + spread * 0.45, beamH);
-      grad.addColorStop(0, `rgba(235, 252, 255, ${beam.alpha * pulse})`);
-      grad.addColorStop(0.45, `rgba(148, 232, 255, ${beam.alpha * 0.42 * pulse})`);
-      grad.addColorStop(1, 'rgba(148, 232, 255, 0)');
+      if (isNight) {
+        grad.addColorStop(0, `rgba(170, 218, 255, ${beam.alpha * 0.85 * pulse})`);
+        grad.addColorStop(0.45, `rgba(110, 185, 255, ${beam.alpha * 0.35 * pulse})`);
+        grad.addColorStop(1, 'rgba(90, 160, 255, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(235, 252, 255, ${beam.alpha * pulse})`);
+        grad.addColorStop(0.45, `rgba(148, 232, 255, ${beam.alpha * 0.42 * pulse})`);
+        grad.addColorStop(1, 'rgba(148, 232, 255, 0)');
+      }
 
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -718,13 +791,20 @@ export class AquariumEngine {
     ctx.restore();
   }
 
-  drawMarineSnow(ctx) {
+  drawMarineSnow(ctx, isNight) {
     ctx.save();
     for (const m of this.marineSnow) {
-      const shimmer = 0.65 + 0.35 * Math.sin(this.elapsed * 2 + m.phase);
-      ctx.fillStyle = `rgba(220, 248, 255, ${m.alpha * shimmer})`;
+      const shimmer = 0.55 + 0.45 * Math.sin(this.elapsed * (isNight ? 2.8 : 2.0) + m.phase);
+      if (isNight) {
+        // 夜は夜光虫（バイオルミネッセンス）のように青白くきらめく
+        ctx.fillStyle = `rgba(140, 240, 255, ${Math.min(0.85, m.alpha * 1.75 * shimmer)})`;
+        ctx.shadowColor = 'rgba(100, 230, 255, 0.75)';
+        ctx.shadowBlur = 7;
+      } else {
+        ctx.fillStyle = `rgba(220, 248, 255, ${m.alpha * shimmer})`;
+      }
       ctx.beginPath();
-      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.arc(m.x, m.y, isNight ? m.r * 1.15 : m.r, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -748,7 +828,7 @@ export class AquariumEngine {
     ctx.restore();
   }
 
-  drawCreatures(ctx) {
+  drawCreatures(ctx, isNight) {
     const baseSize = this.getBaseCreatureSize();
 
     for (const c of this.creatures) {
@@ -770,9 +850,16 @@ export class AquariumEngine {
       ctx.rotate(pitch + wiggle);
       ctx.scale(scaleX, 1);
 
-      ctx.shadowColor = 'rgba(3, 28, 54, 0.34)';
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 6;
+      if (isNight) {
+        // 夜の海ではほのかな蒼白い輪郭光で手書きの生き物が幻想的に浮かび上がる
+        ctx.shadowColor = 'rgba(130, 225, 255, 0.42)';
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 0;
+      } else {
+        ctx.shadowColor = 'rgba(3, 28, 54, 0.34)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 6;
+      }
 
       ctx.drawImage(c.image, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
@@ -880,7 +967,7 @@ export class AquariumEngine {
     ctx.restore();
   }
 
-  drawTankVignette(ctx, w, h) {
+  drawTankVignette(ctx, w, h, isNight) {
     ctx.save();
     const grad = ctx.createRadialGradient(
       w * 0.5,
@@ -891,7 +978,7 @@ export class AquariumEngine {
       Math.max(w, h) * 0.78
     );
     grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    grad.addColorStop(1, 'rgba(2, 20, 40, 0.28)');
+    grad.addColorStop(1, isNight ? 'rgba(1, 10, 24, 0.44)' : 'rgba(2, 20, 40, 0.26)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
