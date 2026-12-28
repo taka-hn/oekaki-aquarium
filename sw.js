@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oekaki-aquarium-v1';
+const CACHE_NAME = 'oekaki-aquarium-v2';
 
 const APP_ASSETS = [
   './',
@@ -13,7 +13,12 @@ const APP_ASSETS = [
   './js/launchStage.js',
   './js/sound.js',
   './js/zukan.js',
-  './assets/bg-aquarium.jpg',
+  './assets/bg/kanagawa-day.jpg',
+  './assets/bg/kanagawa-night.jpg',
+  './assets/bg/okinawa-day.jpg',
+  './assets/bg/okinawa-night.jpg',
+  './assets/bg/australia-day.jpg',
+  './assets/bg/australia-night.jpg',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/apple-touch-icon.png',
