@@ -71,6 +71,19 @@
       </div>
     </header>
 
+    <!-- 30秒まんぷくチャレンジ ボタン ＆ プレイ中HUD -->
+    <div id="challenge-bar" class="challenge-bar hidden">
+      <button type="button" id="challenge-start-btn" class="challenge-start-btn">
+        🏆 30びょう チャレンジ
+      </button>
+      <div id="challenge-hud" class="challenge-hud hidden" aria-live="polite">
+        <span class="hud-pill hud-time">⏱ <strong id="hud-time-val">30</strong></span>
+        <span class="hud-pill hud-score">🍽 <strong id="hud-score-val">0</strong></span>
+        <span id="hud-combo-pill" class="hud-pill hud-combo hidden">🔥 <strong id="hud-combo-val">0</strong>コンボ</span>
+        <button type="button" id="challenge-stop-btn" class="hud-stop-btn" aria-label="チャレンジを やめる">×</button>
+      </div>
+    </div>
+
     <!-- 生き物が0匹のときのガイド -->
     <section id="empty-guide" class="empty-guide" aria-live="polite">
       <div class="empty-card">
@@ -81,6 +94,31 @@
           <li>およいでいる えを <strong>ながおし</strong>すると なまえや さくじょが できるよ</li>
         </ul>
       </div>
+    </section>
+
+    <!-- エサ種類パレット ＆ エサシャワーバー（生き物が1匹以上のとき表示） -->
+    <section id="food-bar" class="food-bar hidden" aria-label="エサを えらぶ">
+      <div class="food-palette" role="group" aria-label="エサの しゅるい">
+        <button type="button" class="food-btn food-btn-active" data-food="normal">
+          <span class="food-dot food-dot-normal" aria-hidden="true"></span>
+          <span>ふつう</span>
+        </button>
+        <button type="button" class="food-btn" data-food="dash">
+          <span class="food-dot food-dot-dash" aria-hidden="true"></span>
+          <span>ダッシュ</span>
+        </button>
+        <button type="button" class="food-btn" data-food="float">
+          <span class="food-dot food-dot-float" aria-hidden="true"></span>
+          <span>ぷかぷか</span>
+        </button>
+        <button type="button" class="food-btn" data-food="rainbow">
+          <span class="food-dot food-dot-rainbow" aria-hidden="true"></span>
+          <span>にじいろ</span>
+        </button>
+      </div>
+      <button type="button" id="food-shower-btn" class="shower-btn" aria-label="エサシャワー">
+        ✨ シャワー
+      </button>
     </section>
 
     <!-- 下部アクションバー -->
@@ -334,6 +372,22 @@
 
         <div class="menu-delete-row">
           <button type="button" id="menu-delete-btn" class="modal-btn modal-btn-danger-outline">この いきものを けす</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 30秒チャレンジ けっかお祝いモーダル -->
+    <div id="challenge-result-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="challenge-result-title">
+      <div class="modal-card modal-card-result">
+        <p id="challenge-record-badge" class="record-badge hidden">🎉 しんきろく！！ 🎉</p>
+        <h2 id="challenge-result-title" class="modal-title">すごいね！！</h2>
+        <div class="result-score-box">
+          <div class="result-main-score"><strong id="result-score-val">0</strong> <span>てん</span></div>
+          <p class="result-sub">さいだいコンボ：<strong id="result-combo-val">0</strong> ／ ハイスコア：<strong id="result-best-val">0</strong></p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="challenge-close-btn" class="modal-btn modal-btn-ghost">とじる</button>
+          <button type="button" id="challenge-retry-btn" class="modal-btn modal-btn-primary">もういちど！</button>
         </div>
       </div>
     </div>
