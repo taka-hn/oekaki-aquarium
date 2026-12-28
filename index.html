@@ -35,6 +35,19 @@
       </button>
 
       <div class="top-actions">
+        <button type="button" id="theme-btn" class="icon-btn" aria-label="うみと ひる・よるを えらぶ">
+          <svg id="theme-day-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="11" r="4"/>
+            <path d="M12 3v2"/>
+            <path d="M4.9 6.2 6.3 7.6"/>
+            <path d="M19.1 6.2 17.7 7.6"/>
+            <path d="M2 18c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0"/>
+          </svg>
+          <svg id="theme-night-icon" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 14.5A7.5 7.5 0 1 1 9.5 5a6 6 0 0 0 9.5 9.5Z"/>
+          </svg>
+        </button>
+
         <button type="button" id="sound-btn" class="icon-btn" aria-label="こうかおん オンオフ">
           <svg id="sound-on-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
@@ -208,6 +221,55 @@
         <div class="launch-glow" aria-hidden="true"></div>
       </div>
     </section>
+
+    <!-- うみ・昼夜テーマ選択モーダル -->
+    <div id="theme-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="theme-title">
+      <div class="modal-card modal-card-theme">
+        <div class="modal-header">
+          <h2 id="theme-title" class="modal-title">うみを えらぼう！</h2>
+          <button type="button" id="theme-close-btn" class="close-btn" aria-label="とじる">×</button>
+        </div>
+
+        <!-- ひる / よる 切替セグメント -->
+        <div class="time-toggle-bar" role="group" aria-label="ひると よるの きりかえ">
+          <button type="button" id="time-day-btn" class="time-btn time-btn-active" data-time="day">☀️ ひる</button>
+          <button type="button" id="time-night-btn" class="time-btn" data-time="night">🌙 よる</button>
+        </div>
+
+        <!-- 3つの海カード（サムネイルは昼・夜に連動） -->
+        <div class="ocean-grid">
+          <button type="button" class="ocean-card" data-ocean="kanagawa">
+            <div class="ocean-thumb-wrap">
+              <img id="thumb-kanagawa" class="ocean-thumb" src="./assets/bg/kanagawa-day.jpg" alt="かながわの うみ">
+            </div>
+            <div class="ocean-meta">
+              <span class="ocean-name">かながわの うみ</span>
+              <span class="ocean-sub">さがみわん・かいそうと いわば</span>
+            </div>
+          </button>
+
+          <button type="button" class="ocean-card ocean-card-active" data-ocean="okinawa">
+            <div class="ocean-thumb-wrap">
+              <img id="thumb-okinawa" class="ocean-thumb" src="./assets/bg/okinawa-day.jpg" alt="おきなわの うみ">
+            </div>
+            <div class="ocean-meta">
+              <span class="ocean-name">おきなわの うみ</span>
+              <span class="ocean-sub">ちゅらうみ・しろいすなと サンゴ</span>
+            </div>
+          </button>
+
+          <button type="button" class="ocean-card" data-ocean="australia">
+            <div class="ocean-thumb-wrap">
+              <img id="thumb-australia" class="ocean-thumb" src="./assets/bg/australia-day.jpg" alt="オーストラリアの うみ">
+            </div>
+            <div class="ocean-meta">
+              <span class="ocean-name">オーストラリアの うみ</span>
+              <span class="ocean-sub">グレートバリアリーフ</span>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- おえかき 図鑑（コレクション一覧）モーダル -->
     <div id="zukan-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="zukan-title">
