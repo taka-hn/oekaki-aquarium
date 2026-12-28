@@ -37,6 +37,24 @@ const elements = {
   soundOnIcon: document.getElementById('sound-on-icon'),
   soundOffIcon: document.getElementById('sound-off-icon'),
   emptyGuide: document.getElementById('empty-guide'),
+  foodBar: document.getElementById('food-bar'),
+  foodButtons: Array.from(document.querySelectorAll('.food-btn')),
+  foodShowerBtn: document.getElementById('food-shower-btn'),
+  challengeBar: document.getElementById('challenge-bar'),
+  challengeStartBtn: document.getElementById('challenge-start-btn'),
+  challengeHud: document.getElementById('challenge-hud'),
+  hudTimeVal: document.getElementById('hud-time-val'),
+  hudScoreVal: document.getElementById('hud-score-val'),
+  hudComboPill: document.getElementById('hud-combo-pill'),
+  hudComboVal: document.getElementById('hud-combo-val'),
+  challengeStopBtn: document.getElementById('challenge-stop-btn'),
+  challengeResultModal: document.getElementById('challenge-result-modal'),
+  challengeRecordBadge: document.getElementById('challenge-record-badge'),
+  resultScoreVal: document.getElementById('result-score-val'),
+  resultComboVal: document.getElementById('result-combo-val'),
+  resultBestVal: document.getElementById('result-best-val'),
+  challengeCloseBtn: document.getElementById('challenge-close-btn'),
+  challengeRetryBtn: document.getElementById('challenge-retry-btn'),
   cameraInput: document.getElementById('camera-input'),
   fileInput: document.getElementById('file-input'),
   dropOverlay: document.getElementById('drop-overlay'),
@@ -68,6 +86,8 @@ let toastTimer = null;
 let deferredInstallPrompt = null;
 let currentOcean = 'okinawa';
 let currentTimeOfDay = 'day';
+let showerCooldownTimer = null;
+const pendingEatSaves = new Map();
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -140,6 +160,8 @@ function updateCounts() {
   elements.creatureCount.textContent = `ずかん ${totalCount}`;
   elements.infoCount.textContent = String(totalCount);
   elements.emptyGuide.classList.toggle('hidden', tankCount > 0 || totalCount > 0);
+  elements.foodBar.classList.toggle('hidden', tankCount === 0);
+  elements.challengeBar.classList.toggle('hidden', tankCount === 0);
 }
 
 async function getOrCreateImage(record) {
@@ -165,16 +187,73 @@ function releaseImage(id) {
   }
 }
 
-// リアル水槽エンジン（エサやり・タップ反応・長押しメニュー連携）
+/**
+ * エサを食べた回数を IndexedDB へ軽くデバウンスして保存（連続食べでも軽快動作）
+ */
+function scheduleEatCountSave(id, eatCount) {
+  const rec = recordMap.get(id);
+  if (!rec) return;
+  rec.eatCount = eatCount;
+
+  clearTimeout(pendingEatSaves.get(id));
+  const timer = setTimeout(() => {
+    pendingEatSaves.delete(id);
+    const latest = recordMap.get(id);
+    if (latest) {
+      updateCreature(latest).catch(() => {});
+    }
+  }, 500);
+  pendingEatSaves.set(id, timer);
+}
+
+// リアル水槽エンジン（4種エサ・シャワー・貝がら・成長王冠・30秒チャレンジ・長押し連携）
 const aquarium = new AquariumEngine(elements.canvas, {
   onFoodDrop: () => sound.playPlop(),
-  onEat: () => sound.playEat(),
+  onShellOpen: () => sound.playShellOpen(),
+  onCreatureEat: ({ id, eatCount, foodType, leveledUp, combo }) => {
+    scheduleEatCountSave(id, eatCount);
+    if (leveledUp) {
+      sound.playLevelUp();
+    } else if (foodType === 'dash') {
+      sound.playDash();
+    } else if (foodType === 'float') {
+      sound.playSpin();
+    } else if (foodType === 'rainbow') {
+      sound.playRainbow();
+    } else {
+      sound.playEat(combo);
+    }
+  },
   onCreatureTap: () => sound.playBubble(),
   onCreatureLongPress: (id) => {
     const rec = recordMap.get(id);
     if (rec) {
       zukan.openCreatureMenu(rec);
     }
+  },
+  onChallengeUpdate: ({ timeLeft, score, combo }) => {
+    elements.hudTimeVal.textContent = String(timeLeft);
+    elements.hudScoreVal.textContent = String(score);
+    elements.hudComboVal.textContent = String(combo);
+    elements.hudComboPill.classList.toggle('hidden', combo < 2);
+  },
+  onChallengeEnd: async ({ score, maxCombo }) => {
+    elements.challengeHud.classList.add('hidden');
+    elements.challengeStartBtn.classList.remove('hidden');
+    sound.playGameFinish();
+
+    const prevBest = Number(await getSetting('challengeBestScore', 0)) || 0;
+    const isNewRecord = score > prevBest && score > 0;
+    const best = isNewRecord ? score : prevBest;
+    if (isNewRecord) {
+      await setSetting('challengeBestScore', best);
+    }
+
+    elements.challengeRecordBadge.classList.toggle('hidden', !isNewRecord);
+    elements.resultScoreVal.textContent = String(score);
+    elements.resultComboVal.textContent = String(maxCombo);
+    elements.resultBestVal.textContent = String(best);
+    elements.challengeResultModal.classList.remove('hidden');
   },
 });
 
@@ -251,6 +330,7 @@ const launchStage = new LaunchStage(
         height: creature.height,
         facing: creature.facing,
         swimProfile: createSwimProfile(),
+        eatCount: 0,
         visibleInTank: true,
         createdAt: Date.now(),
       };
@@ -376,6 +456,58 @@ function bindEvents() {
 
   // 図鑑を開く
   elements.zukanBtn.addEventListener('click', () => zukan.openZukan());
+
+  // エサ4種類の切替パレット
+  for (const btn of elements.foodButtons) {
+    btn.addEventListener('click', () => {
+      const foodType = btn.dataset.food || 'normal';
+      aquarium.setFoodType(foodType);
+      for (const b of elements.foodButtons) {
+        b.classList.toggle('food-btn-active', b === btn);
+      }
+      sound.playPlop();
+    });
+  }
+
+  // エサシャワー（フィーバーボタン）
+  elements.foodShowerBtn.addEventListener('click', () => {
+    if (elements.foodShowerBtn.disabled) return;
+    aquarium.triggerFoodShower();
+    sound.playShower();
+    elements.foodShowerBtn.disabled = true;
+    clearTimeout(showerCooldownTimer);
+    showerCooldownTimer = setTimeout(() => {
+      elements.foodShowerBtn.disabled = false;
+    }, 2400);
+  });
+
+  // 30秒まんぷくチャレンジ
+  const launchChallenge = () => {
+    elements.challengeResultModal.classList.add('hidden');
+    elements.challengeStartBtn.classList.add('hidden');
+    elements.challengeHud.classList.remove('hidden');
+    sound.playShower();
+    aquarium.startChallenge();
+  };
+
+  elements.challengeStartBtn.addEventListener('click', launchChallenge);
+  elements.challengeRetryBtn.addEventListener('click', launchChallenge);
+
+  elements.challengeStopBtn.addEventListener('click', () => {
+    aquarium.stopChallenge();
+    elements.challengeHud.classList.add('hidden');
+    elements.challengeStartBtn.classList.remove('hidden');
+  });
+
+  elements.challengeCloseBtn.addEventListener('click', () => {
+    elements.challengeResultModal.classList.add('hidden');
+  });
+
+  elements.challengeResultModal.addEventListener('click', (event) => {
+    if (event.target === elements.challengeResultModal) {
+      elements.challengeResultModal.classList.add('hidden');
+    }
+  });
 
   // 海・昼夜テーマモーダル
   elements.themeBtn.addEventListener('click', () => {
