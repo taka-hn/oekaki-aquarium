@@ -2,11 +2,22 @@ const LONG_PRESS_MS = 520;
 const LONG_PRESS_MOVE_LIMIT = 22;
 
 /**
+ * 食べた回数から成長ランク (0..3) を返す
+ */
+export function getGrowthRank(eatCount) {
+  const n = Number(eatCount) || 0;
+  if (n >= 30) return 3; // きんのおうかん
+  if (n >= 15) return 2; // ぎんのおうかん
+  if (n >= 5) return 1;  // きらきら星
+  return 0;
+}
+
+/**
  * 生き物ごとの泳ぎパラメータ（個性）を生成する
  */
 export function createSwimProfile() {
   const depthMin = 0.14 + Math.random() * 0.16;
-  const depthMax = Math.min(0.8, depthMin + 0.34 + Math.random() * 0.24);
+  const depthMax = Math.min(0.76, depthMin + 0.32 + Math.random() * 0.22);
   return {
     speed: 44 + Math.random() * 44,
     scale: 0.9 + Math.random() * 0.3,
@@ -18,12 +29,12 @@ export function createSwimProfile() {
 }
 
 /**
- * リアルな水中表現・エサやり・タップ反応・長押しメニュー対応の水槽エンジン
+ * リアルな水中表現・4種のエサ・エサシャワー・成長王冠・真珠貝・30秒チャレンジ対応の水槽エンジン
  */
 export class AquariumEngine {
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{ onFoodDrop?: () => void, onEat?: () => void, onCreatureTap?: (id: string) => void, onCreatureLongPress?: (id: string) => void }} [callbacks]
+   * @param {object} [callbacks]
    */
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
@@ -40,6 +51,25 @@ export class AquariumEngine {
     this.foods = [];
     this.sparkles = [];
     this.floatingLabels = [];
+
+    // 選択中のエサ種類 ('normal' | 'dash' | 'float' | 'rainbow')
+    this.selectedFoodType = 'normal';
+
+    // 海底のきらきら貝がら（たからさがし）
+    this.clam = null;
+    this.eatsSinceClam = 0;
+    this.clamSpawnTimer = 14;
+
+    // 30秒まんぷくチャレンジ
+    this.challenge = {
+      active: false,
+      timeLeft: 0,
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      comboTimer: 0,
+      lastReportedSec: -1,
+    };
 
     // リアル水槽の背景写真（3つの海 × 昼・夜、ローカルアセット・外部通信なし）
     this.ocean = 'okinawa';
@@ -80,11 +110,12 @@ export class AquariumEngine {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  /**
-   * 海のテーマ（kanagawa / okinawa / australia）と時間帯（day / night）を滑らかに切り替える
-   * @param {'kanagawa'|'okinawa'|'australia'} ocean
-   * @param {'day'|'night'} timeOfDay
-   */
+  setFoodType(type) {
+    if (['normal', 'dash', 'float', 'rainbow'].includes(type)) {
+      this.selectedFoodType = type;
+    }
+  }
+
   setTheme(ocean, timeOfDay) {
     const validOcean = ['kanagawa', 'okinawa', 'australia'].includes(ocean) ? ocean : 'okinawa';
     const validTime = timeOfDay === 'night' ? 'night' : 'day';
@@ -95,7 +126,6 @@ export class AquariumEngine {
     const url = `./assets/bg/${key}.jpg`;
 
     const applyImage = (img) => {
-      // 読み込み完了時点でも同じテーマが選択されていればクロスフェード適用
       if (`${this.ocean}-${this.timeOfDay}` !== key) return;
       if (this.bgImage === img) return;
       this.prevBgImage = this.bgImage;
@@ -131,14 +161,12 @@ export class AquariumEngine {
     const w = this.width;
     const h = this.height;
 
-    // 1. 水面の光のカーテン（写真の上に重なるゆらめく光）
     this.sunbeams = [
       { xRatio: 0.16, width: 95, angle: 0.19, phase: 0.1, alpha: 0.09 },
       { xRatio: 0.42, width: 135, angle: 0.15, phase: 1.6, alpha: 0.11 },
       { xRatio: 0.74, width: 115, angle: 0.2, phase: 3.1, alpha: 0.085 },
     ];
 
-    // 2. 水中の浮遊微小粒子（マリンスノー）
     const snowCount = Math.min(44, Math.max(22, Math.floor((w * h) / 15000)));
     this.marineSnow = [];
     for (let i = 0; i < snowCount; i++) {
@@ -153,7 +181,6 @@ export class AquariumEngine {
       });
     }
 
-    // 3. 環境の泡
     if (this.bubbles.length === 0) {
       for (let i = 0; i < 14; i++) {
         this.bubbles.push(this.createBubble(Math.random() * w, Math.random() * h, false));
@@ -180,8 +207,8 @@ export class AquariumEngine {
       const by = y + (Math.random() - 0.5) * 20;
       this.bubbles.push(this.createBubble(bx, by, true));
     }
-    if (this.bubbles.length > 120) {
-      this.bubbles.splice(16, this.bubbles.length - 120);
+    if (this.bubbles.length > 130) {
+      this.bubbles.splice(14, this.bubbles.length - 130);
     }
   }
 
@@ -198,63 +225,220 @@ export class AquariumEngine {
       b.vy = 36 + Math.random() * 68;
       this.bubbles.push(b);
     }
-    if (this.bubbles.length > 130) {
-      this.bubbles.splice(16, this.bubbles.length - 130);
+    if (this.bubbles.length > 140) {
+      this.bubbles.splice(14, this.bubbles.length - 140);
     }
   }
 
-  spawnFood(x, y) {
-    const pelletCount = 2 + Math.floor(Math.random() * 2);
-    for (let i = 0; i < pelletCount; i++) {
-      this.foods.push({
-        x: x + (Math.random() - 0.5) * 26,
-        y: y + (Math.random() - 0.5) * 14,
-        vx: (Math.random() - 0.5) * 14,
-        vy: 18 + Math.random() * 14,
-        r: 4 + Math.random() * 2.2,
+  /**
+   * 指定タイプのエサを1粒生成する
+   */
+  createFoodPellet(x, y, type) {
+    if (type === 'float') {
+      return {
+        type: 'float',
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -(24 + Math.random() * 16), // 上へフワフワ浮き上がる！
+        r: 5.5 + Math.random() * 2,
         phase: Math.random() * Math.PI * 2,
-        life: 14,
-      });
+        life: 16,
+      };
     }
-    if (this.foods.length > 24) {
-      this.foods.splice(0, this.foods.length - 24);
+    if (type === 'dash') {
+      return {
+        type: 'dash',
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 20,
+        vy: 30 + Math.random() * 14,
+        r: 4.8 + Math.random() * 1.8,
+        phase: Math.random() * Math.PI * 2,
+        life: 15,
+      };
     }
-    this.ripples.push({ x, y, r: 4, maxR: 40, alpha: 0.55, lineWidth: 2 });
-    this.spawnBubbleBurst(x, y, 3);
-    if (this.callbacks.onFoodDrop) this.callbacks.onFoodDrop();
+    if (type === 'rainbow') {
+      return {
+        type: 'rainbow',
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 16,
+        vy: 14 + Math.random() * 10,
+        r: 6.2 + Math.random() * 1.8,
+        phase: Math.random() * Math.PI * 2,
+        life: 18,
+      };
+    }
+    return {
+      type: 'normal',
+      x,
+      y,
+      vx: (Math.random() - 0.5) * 14,
+      vy: 18 + Math.random() * 14,
+      r: 4.2 + Math.random() * 2,
+      phase: Math.random() * Math.PI * 2,
+      life: 14,
+    };
   }
 
-  spawnSparkles(x, y, color = '#ffe082') {
-    for (let i = 0; i < 8; i++) {
-      const a = (Math.PI * 2 * i) / 8 + Math.random() * 0.4;
-      const spd = 28 + Math.random() * 42;
+  spawnFood(x, y, forcedType = null) {
+    const type = forcedType || this.selectedFoodType;
+    const pelletCount = type === 'rainbow' ? 2 : 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < pelletCount; i++) {
+      this.foods.push(
+        this.createFoodPellet(
+          x + (Math.random() - 0.5) * 28,
+          y + (Math.random() - 0.5) * 16,
+          type
+        )
+      );
+    }
+    if (this.foods.length > 36) {
+      this.foods.splice(0, this.foods.length - 36);
+    }
+    this.ripples.push({ x, y, r: 4, maxR: 42, alpha: 0.55, lineWidth: 2 });
+    this.spawnBubbleBurst(x, y, 3);
+    if (this.callbacks.onFoodDrop) this.callbacks.onFoodDrop(type);
+  }
+
+  /**
+   * お祭り「エサシャワー」！上から色とりどりのエサが一斉に降り注ぐ
+   */
+  triggerFoodShower() {
+    const types = [
+      'normal', 'normal', 'normal', 'normal', 'normal', 'normal',
+      'dash', 'dash', 'dash',
+      'float', 'float', 'float',
+      'rainbow', 'rainbow',
+    ];
+    for (let i = 0; i < types.length; i++) {
+      const fx = this.width * (0.1 + Math.random() * 0.8);
+      const fy = 66 + Math.random() * 55;
+      const pellet = this.createFoodPellet(fx, fy, types[i]);
+      if (pellet.type === 'float') {
+        pellet.y = 110 + Math.random() * 70;
+      }
+      this.foods.push(pellet);
+    }
+    if (this.foods.length > 44) {
+      this.foods.splice(0, this.foods.length - 44);
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const rx = this.width * (0.18 + i * 0.21);
+      this.ripples.push({ x: rx, y: 78, r: 8, maxR: 62, alpha: 0.65, lineWidth: 2.5 });
+      this.spawnBubbleBurst(rx, 80, 4);
+    }
+    this.showFloatingLabel(this.width * 0.5, 115, '✨ エサシャワー！！ ✨');
+  }
+
+  /**
+   * 海底のきらきら貝がらを出現させる（下部ボタンとかぶらない安全高さに配置）
+   */
+  spawnPearlClam() {
+    if (this.clam || this.creatures.length === 0) return;
+    const safeBottomY = Math.max(this.height * 0.58, this.height - 175);
+    const x = this.width * (0.2 + Math.random() * 0.6);
+    this.clam = {
+      x,
+      y: safeBottomY,
+      scale: 0.1,
+      phase: Math.random() * Math.PI * 2,
+      life: 24,
+    };
+    this.spawnBubbleBurst(x, safeBottomY, 8);
+  }
+
+  openPearlClam() {
+    if (!this.clam) return;
+    const { x, y } = this.clam;
+    this.clam = null;
+    this.eatsSinceClam = 0;
+    this.clamSpawnTimer = 26;
+
+    // 真珠のごほうび：にじいろエサ3個＋ふつう2個がパァッと飛び出す！
+    const rewards = ['rainbow', 'rainbow', 'rainbow', 'dash', 'float'];
+    for (let i = 0; i < rewards.length; i++) {
+      const p = this.createFoodPellet(x + (Math.random() - 0.5) * 20, y - 10, rewards[i]);
+      p.vx = (Math.random() - 0.5) * 95;
+      p.vy = -(75 + Math.random() * 55);
+      p.launchGravity = 120; // 一瞬上に跳ねてから本来の動きになる
+      this.foods.push(p);
+    }
+
+    this.spawnBubbleBurst(x, y, 16);
+    this.spawnSparkles(x, y, '#fff3a1', 14);
+    this.spawnSparkles(x, y, '#ff9be2', 10);
+    this.ripples.push({ x, y, r: 10, maxR: 95, alpha: 0.85, lineWidth: 3.5 });
+    this.showFloatingLabel(x, y - 34, '真珠みつけた！✨');
+
+    if (this.callbacks.onShellOpen) {
+      this.callbacks.onShellOpen();
+    }
+  }
+
+  /**
+   * 30秒まんぷくチャレンジ開始
+   */
+  startChallenge() {
+    this.challenge = {
+      active: true,
+      timeLeft: 30,
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      comboTimer: 0,
+      lastReportedSec: 30,
+    };
+    this.triggerFoodShower();
+    if (this.callbacks.onChallengeUpdate) {
+      this.callbacks.onChallengeUpdate({ timeLeft: 30, score: 0, combo: 0 });
+    }
+  }
+
+  stopChallenge() {
+    if (!this.challenge.active) return;
+    this.challenge.active = false;
+    this.challenge.combo = 0;
+  }
+
+  spawnSparkles(x, y, color = '#ffe082', count = 8) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+      const spd = 30 + Math.random() * 54;
       this.sparkles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        r: 2.5 + Math.random() * 2.5,
+        r: 2.4 + Math.random() * 2.8,
         alpha: 1,
         color,
       });
     }
+    if (this.sparkles.length > 140) {
+      this.sparkles.splice(0, this.sparkles.length - 140);
+    }
   }
 
   showFloatingLabel(x, y, text) {
-    this.floatingLabels.push({ x, y, text, alpha: 1, life: 2.2 });
+    const clampedX = Math.max(76, Math.min(this.width - 76, x));
+    const clampedY = Math.max(78, Math.min(this.height - 150, y));
+    this.floatingLabels.push({ x: clampedX, y: clampedY, text, alpha: 1, life: 2.0 });
+    if (this.floatingLabels.length > 8) {
+      this.floatingLabels.shift();
+    }
   }
 
-  /**
-   * 座標 (x, y) にある生き物を前面優先でヒット判定する
-   */
   hitTestCreature(x, y) {
     const baseSize = this.getBaseCreatureSize();
     for (let i = this.creatures.length - 1; i >= 0; i--) {
       const c = this.creatures[i];
       const maxDim = Math.max(c.imgWidth, c.imgHeight) || 1;
       const drawScale = (baseSize / maxDim) * c.profile.scale * c.entryScale;
-      const hw = Math.max(32, (c.imgWidth * drawScale) * 0.55);
-      const hh = Math.max(32, (c.imgHeight * drawScale) * 0.55);
+      const hw = Math.max(32, c.imgWidth * drawScale * 0.55);
+      const hh = Math.max(32, c.imgHeight * drawScale * 0.55);
       if (Math.abs(x - c.x) <= hw && Math.abs(y - c.y) <= hh) {
         return c;
       }
@@ -268,6 +452,13 @@ export class AquariumEngine {
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
 
+    // 1. 海底のきらきら貝がらタップを最優先判定
+    if (this.clam && Math.hypot(x - this.clam.x, y - this.clam.y) <= 44) {
+      this.openPearlClam();
+      return;
+    }
+
+    // 2. 生き物へのタップ／長押し判定
     const hit = this.hitTestCreature(x, y);
     if (hit) {
       this.pressState = {
@@ -279,7 +470,7 @@ export class AquariumEngine {
         triggeredLongPress: false,
       };
     } else {
-      // 何もない水中をタップ → エサやり！
+      // 3. 何もない水中をタップ → 選択中のエサやり！
       this.spawnFood(x, y);
     }
   }
@@ -289,8 +480,7 @@ export class AquariumEngine {
     const rect = this.canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const dist = Math.hypot(x - this.pressState.startX, y - this.pressState.startY);
-    if (dist > LONG_PRESS_MOVE_LIMIT) {
+    if (Math.hypot(x - this.pressState.startX, y - this.pressState.startY) > LONG_PRESS_MOVE_LIMIT) {
       this.pressState = null;
     }
   }
@@ -301,7 +491,6 @@ export class AquariumEngine {
     this.pressState = null;
 
     if (!st.triggeredLongPress && st.creature) {
-      // 短いタップ：生き物が喜ぶ＆なまえ吹き出し！
       const c = st.creature;
       c.happyTimer = 0.7;
       c.vx = (c.vx >= 0 ? 1 : -1) * Math.max(115, c.profile.speed * 1.9);
@@ -351,6 +540,7 @@ export class AquariumEngine {
       id: record.id,
       name: record.name || '',
       facing: record.facing || 'right',
+      eatCount: Number(record.eatCount) || 0,
       image: imageElement,
       imgWidth: record.width || imageElement.naturalWidth || 200,
       imgHeight: record.height || imageElement.naturalHeight || 150,
@@ -366,6 +556,10 @@ export class AquariumEngine {
       flipScale: initialDir,
       entryScale: animateEntry ? (hasCustomStart ? 0.82 : 0.15) : 1,
       happyTimer: 0,
+      dashTimer: 0,
+      spinTimer: 0,
+      rainbowTimer: 0,
+      trailTimer: 0,
     };
 
     this.creatures.push(swimmer);
@@ -384,6 +578,9 @@ export class AquariumEngine {
     if (!c) return;
     c.name = record.name || '';
     c.facing = record.facing || 'right';
+    if (typeof record.eatCount === 'number') {
+      c.eatCount = record.eatCount;
+    }
     if (record.swimProfile) {
       c.profile = { ...c.profile, ...record.swimProfile };
     }
@@ -404,6 +601,7 @@ export class AquariumEngine {
   clearCreatures() {
     this.creatures = [];
     this.pressState = null;
+    this.clam = null;
   }
 
   pickTargetX() {
@@ -413,8 +611,8 @@ export class AquariumEngine {
 
   pickTargetY(profile) {
     const minY = Math.max(76, this.height * profile.depthMin);
-    const maxY = Math.min(this.height - 108, this.height * profile.depthMax);
-    if (maxY <= minY) return this.height * 0.45;
+    const maxY = Math.min(this.height - 145, this.height * profile.depthMax);
+    if (maxY <= minY) return this.height * 0.42;
     return minY + Math.random() * (maxY - minY);
   }
 
@@ -461,16 +659,161 @@ export class AquariumEngine {
     }
   }
 
+  handleCreatureAteFood(c, food) {
+    const prevRank = getGrowthRank(c.eatCount);
+    c.eatCount += 1;
+    const newRank = getGrowthRank(c.eatCount);
+    const leveledUp = newRank > prevRank;
+
+    // エサの種類ごとの特別な動きと演出！
+    let label = 'パクッ！';
+    if (food.type === 'dash') {
+      c.dashTimer = 4.5;
+      c.happyTimer = 0.5;
+      label = 'ビュン！💨';
+      this.spawnSparkles(food.x, food.y, '#ff7b7b', 10);
+      this.spawnBubbleBurst(food.x, food.y, 8);
+    } else if (food.type === 'float') {
+      c.spinTimer = 0.72;
+      c.happyTimer = 0.65;
+      label = 'くるりん！✨';
+      this.spawnSparkles(food.x, food.y, '#ffa8e2', 10);
+      this.spawnBubbleBurst(food.x, food.y, 7);
+    } else if (food.type === 'rainbow') {
+      c.rainbowTimer = 6.0;
+      c.happyTimer = 0.8;
+      label = 'キラキラ〜！🌈';
+      this.spawnSparkles(food.x, food.y, '#ffe082', 10);
+      this.spawnSparkles(food.x, food.y, '#9bf6ff', 8);
+      this.spawnBubbleBurst(food.x, food.y, 12);
+    } else {
+      c.happyTimer = 0.55;
+      this.spawnSparkles(food.x, food.y, '#ffe082', 7);
+      this.spawnBubbleBurst(food.x, food.y, 5);
+    }
+
+    // 30秒チャレンジ集計
+    let combo = 1;
+    if (this.challenge.active) {
+      const pts = food.type === 'rainbow' ? 2 : 1;
+      this.challenge.score += pts;
+      this.challenge.combo = this.challenge.comboTimer > 0 ? this.challenge.combo + 1 : 1;
+      this.challenge.comboTimer = 3.5;
+      if (this.challenge.combo > this.challenge.maxCombo) {
+        this.challenge.maxCombo = this.challenge.combo;
+      }
+      combo = this.challenge.combo;
+      if (combo >= 2 && food.type === 'normal') {
+        label = `${combo}コンボ！🔥`;
+      }
+      if (this.callbacks.onChallengeUpdate) {
+        this.callbacks.onChallengeUpdate({
+          timeLeft: Math.ceil(this.challenge.timeLeft),
+          score: this.challenge.score,
+          combo: this.challenge.combo,
+        });
+      }
+    }
+
+    // 成長ランクアップ演出！
+    if (leveledUp) {
+      const rankLabel =
+        newRank === 3 ? '👑 きんのおうかん！' : newRank === 2 ? '👑 ぎんのおうかん！' : '⭐ レベルアップ！';
+      this.showFloatingLabel(c.x, c.y - 44, rankLabel);
+      this.spawnSparkles(c.x, c.y, '#ffd700', 16);
+      this.spawnBubbleBurst(c.x, c.y, 12);
+    } else {
+      this.showFloatingLabel(c.x, c.y - 36, label);
+    }
+
+    // 海底のきらきら貝がら出現カウント
+    this.eatsSinceClam += 1;
+    if (this.eatsSinceClam >= 6 && !this.clam) {
+      this.eatsSinceClam = 0;
+      this.spawnPearlClam();
+    }
+
+    if (this.callbacks.onCreatureEat) {
+      this.callbacks.onCreatureEat({
+        id: c.id,
+        eatCount: c.eatCount,
+        foodType: food.type,
+        leveledUp,
+        newRank,
+        combo,
+      });
+    }
+  }
+
   update(dt) {
     // 背景クロスフェード補間
     if (this.bgFadeProgress < 1) {
       this.bgFadeProgress = Math.min(1, this.bgFadeProgress + dt * 1.6);
-      if (this.bgFadeProgress >= 1) {
-        this.prevBgImage = null;
+      if (this.bgFadeProgress >= 1) this.prevBgImage = null;
+    }
+
+    // 30秒まんぷくチャレンジのタイマー更新
+    if (this.challenge.active) {
+      this.challenge.timeLeft = Math.max(0, this.challenge.timeLeft - dt);
+      if (this.challenge.comboTimer > 0) {
+        this.challenge.comboTimer = Math.max(0, this.challenge.comboTimer - dt);
+        if (this.challenge.comboTimer === 0) {
+          this.challenge.combo = 0;
+          if (this.callbacks.onChallengeUpdate) {
+            this.callbacks.onChallengeUpdate({
+              timeLeft: Math.ceil(this.challenge.timeLeft),
+              score: this.challenge.score,
+              combo: 0,
+            });
+          }
+        }
+      }
+
+      const sec = Math.ceil(this.challenge.timeLeft);
+      if (sec !== this.challenge.lastReportedSec) {
+        this.challenge.lastReportedSec = sec;
+        if (this.callbacks.onChallengeUpdate) {
+          this.callbacks.onChallengeUpdate({
+            timeLeft: sec,
+            score: this.challenge.score,
+            combo: this.challenge.combo,
+          });
+        }
+      }
+
+      if (this.challenge.timeLeft <= 0) {
+        const finalScore = this.challenge.score;
+        const maxCombo = this.challenge.maxCombo;
+        this.challenge.active = false;
+        this.spawnSparkles(this.width * 0.35, this.height * 0.35, '#ffe082', 14);
+        this.spawnSparkles(this.width * 0.65, this.height * 0.35, '#9bf6ff', 14);
+        this.spawnBubbleBurst(this.width * 0.5, this.height * 0.45, 22);
+        if (this.callbacks.onChallengeEnd) {
+          this.callbacks.onChallengeEnd({ score: finalScore, maxCombo });
+        }
       }
     }
 
-    // エアレーション泡（左右の岩陰から自然に上昇）
+    // 海底のきらきら貝がら更新
+    if (this.clam) {
+      this.clam.scale = Math.min(1, this.clam.scale + dt * 3.5);
+      this.clam.life -= dt;
+      if (Math.random() < dt * 2.2) {
+        this.bubbles.push(this.createBubble(this.clam.x + (Math.random() - 0.5) * 20, this.clam.y - 10, true));
+      }
+      if (this.clam.life <= 0) {
+        this.clam = null;
+        this.clamSpawnTimer = 22;
+      }
+    } else if (this.creatures.length > 0) {
+      this.clamSpawnTimer -= dt;
+      if (this.clamSpawnTimer <= 0) {
+        this.spawnPearlClam();
+        this.clamSpawnTimer = 28;
+      }
+    }
+
+    // エアレーション泡
     this.airStoneTimer -= dt;
     if (this.airStoneTimer <= 0) {
       this.airStoneTimer = 0.28 + Math.random() * 0.35;
@@ -482,7 +825,7 @@ export class AquariumEngine {
       b.vy = 45 + Math.random() * 35;
       b.alpha = 0.26 + Math.random() * 0.32;
       this.bubbles.push(b);
-      if (this.bubbles.length > 130) this.bubbles.splice(16, 1);
+      if (this.bubbles.length > 135) this.bubbles.splice(14, 1);
     }
 
     // マリンスノー更新
@@ -517,25 +860,51 @@ export class AquariumEngine {
       const rp = this.ripples[i];
       rp.r += 155 * dt;
       rp.alpha -= 1.45 * dt;
-      if (rp.alpha <= 0 || rp.r >= rp.maxR) {
-        this.ripples.splice(i, 1);
-      }
+      if (rp.alpha <= 0 || rp.r >= rp.maxR) this.ripples.splice(i, 1);
     }
 
-    // エサの更新
+    // 4種類のエサの物理更新
+    const floorY = Math.max(150, this.height - 140);
+    const surfaceY = 82;
     for (let i = this.foods.length - 1; i >= 0; i--) {
       const f = this.foods[i];
       f.life -= dt;
-      f.vx *= Math.max(0, 1 - dt * 1.8);
-      f.x += (f.vx + Math.sin(this.elapsed * 3.2 + f.phase) * 8) * dt;
+
+      if (f.launchGravity) {
+        f.vy += f.launchGravity * dt;
+        if (f.vy > 10) f.launchGravity = 0;
+      }
+
+      f.vx *= Math.max(0, 1 - dt * 1.9);
+      const swayAmp = f.type === 'dash' ? 14 : f.type === 'float' ? 12 : 8;
+      f.x += (f.vx + Math.sin(this.elapsed * 3.4 + f.phase) * swayAmp) * dt;
+      f.x = Math.max(24, Math.min(this.width - 24, f.x));
       f.y += f.vy * dt;
-      if (f.y > this.height - 44) {
-        f.y = this.height - 44;
+
+      if (f.type === 'float' && !f.launchGravity) {
+        // 水面付近でプカプカ浮き続ける
+        if (f.y < surfaceY + 18) {
+          f.y = surfaceY + 18 + Math.sin(this.elapsed * 3 + f.phase) * 3;
+          f.vy = 0;
+        }
+      } else if (f.y > floorY) {
+        f.y = floorY;
         f.vy = 0;
       }
-      if (f.life <= 0) {
-        this.foods.splice(i, 1);
+
+      if (f.type === 'rainbow' && Math.random() < dt * 4) {
+        this.sparkles.push({
+          x: f.x + (Math.random() - 0.5) * 10,
+          y: f.y + (Math.random() - 0.5) * 10,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -12,
+          r: 2.2,
+          alpha: 0.9,
+          color: `hsl(${Math.floor((this.elapsed * 220 + i * 60) % 360)}, 95%, 72%)`,
+        });
       }
+
+      if (f.life <= 0) this.foods.splice(i, 1);
     }
 
     // キラキラ粒の更新
@@ -545,65 +914,118 @@ export class AquariumEngine {
       sp.y += sp.vy * dt;
       sp.vx *= 0.94;
       sp.vy *= 0.94;
-      sp.alpha -= dt * 1.8;
+      sp.alpha -= dt * 1.7;
       if (sp.alpha <= 0) this.sparkles.splice(i, 1);
     }
 
-    // 名前吹き出しの更新
+    // 名前・リアクション吹き出しの更新
     for (let i = this.floatingLabels.length - 1; i >= 0; i--) {
       const lb = this.floatingLabels[i];
       lb.y -= 18 * dt;
       lb.life -= dt;
-      lb.alpha = Math.min(1, lb.life * 1.2);
+      lb.alpha = Math.min(1, lb.life * 1.25);
       if (lb.life <= 0) this.floatingLabels.splice(i, 1);
     }
 
-    // 生き物の遊泳更新
+    // 生き物の遊泳・エサ反応・バフ更新
     const heldCreature = this.pressState ? this.pressState.creature : null;
 
     for (const c of this.creatures) {
-      if (c.entryScale < 1) {
-        c.entryScale = Math.min(1, c.entryScale + dt * 2.4);
-      }
-      if (c.happyTimer > 0) {
-        c.happyTimer = Math.max(0, c.happyTimer - dt);
+      if (c.entryScale < 1) c.entryScale = Math.min(1, c.entryScale + dt * 2.4);
+      if (c.happyTimer > 0) c.happyTimer = Math.max(0, c.happyTimer - dt);
+      if (c.dashTimer > 0) c.dashTimer = Math.max(0, c.dashTimer - dt);
+      if (c.spinTimer > 0) c.spinTimer = Math.max(0, c.spinTimer - dt);
+      if (c.rainbowTimer > 0) c.rainbowTimer = Math.max(0, c.rainbowTimer - dt);
+
+      // ダッシュ中・にじいろ中・成長ランク★1以上は軌跡エフェクトを出す
+      c.trailTimer -= dt;
+      if (c.trailTimer <= 0) {
+        if (c.dashTimer > 0) {
+          c.trailTimer = 0.09;
+          const b = this.createBubble(c.x - Math.sign(c.vx || 1) * 28, c.y, true);
+          b.r = 2 + Math.random() * 3;
+          this.bubbles.push(b);
+        } else if (c.rainbowTimer > 0) {
+          c.trailTimer = 0.1;
+          this.sparkles.push({
+            x: c.x + (Math.random() - 0.5) * 38,
+            y: c.y + (Math.random() - 0.5) * 26,
+            vx: (Math.random() - 0.5) * 18,
+            vy: -14,
+            r: 2.8,
+            alpha: 0.95,
+            color: `hsl(${Math.floor((this.elapsed * 260 + c.phase * 90) % 360)}, 95%, 72%)`,
+          });
+        } else if (getGrowthRank(c.eatCount) >= 1) {
+          c.trailTimer = 0.95 + Math.random() * 0.8;
+          this.sparkles.push({
+            x: c.x + (Math.random() - 0.5) * 32,
+            y: c.y + (Math.random() - 0.5) * 20,
+            vx: 0,
+            vy: -12,
+            r: 2.2,
+            alpha: 0.85,
+            color: getGrowthRank(c.eatCount) === 3 ? '#ffd700' : '#d8f3ff',
+          });
+        } else {
+          c.trailTimer = 0.5;
+        }
       }
 
-      // 長押し中の生き物はその場でピタッと止まってメニュー起動を待つ
-      if (c === heldCreature) {
-        continue;
-      }
+      if (c === heldCreature) continue;
 
-      // 近くにエサがあれば最優先で泳ぎ寄る！
+      // エサ探索（種類や魚の大きさによって反応距離・食いつきが変わる！）
       let targetFoodIndex = -1;
-      let bestFoodDist = 320;
+      let bestScore = Infinity;
+      const isSmallFish = c.profile.scale < 0.96;
+
       for (let fi = 0; fi < this.foods.length; fi++) {
         const f = this.foods[fi];
         const fd = Math.hypot(f.x - c.x, f.y - c.y);
-        if (fd < bestFoodDist) {
-          bestFoodDist = fd;
-          targetFoodIndex = fi;
+
+        let range = 330;
+        let priorityWeight = 1.0;
+        if (f.type === 'rainbow') {
+          range = 9999; // 虹色エサは水槽中の全員が猛反応！
+          priorityWeight = 0.45;
+        } else if (f.type === 'dash') {
+          range = 420;
+          priorityWeight = 0.78;
+        } else if (f.type === 'float') {
+          range = isSmallFish ? 460 : 320; // ちいさい魚は浮くエサが大好き！
+          priorityWeight = isSmallFish ? 0.65 : 1.0;
+        }
+
+        if (fd < range) {
+          const weighted = fd * priorityWeight;
+          if (weighted < bestScore) {
+            bestScore = weighted;
+            targetFoodIndex = fi;
+          }
         }
       }
 
       let destX = c.targetX;
       let destY = c.targetY;
-      let desiredSpeed = c.profile.speed;
+      let speedMult = 1.0;
+      if (c.dashTimer > 0) speedMult = 2.45;
+      else if (c.rainbowTimer > 0) speedMult = 1.45;
+
+      let desiredSpeed = c.profile.speed * speedMult;
 
       if (targetFoodIndex >= 0) {
         const food = this.foods[targetFoodIndex];
+        const actualDist = Math.hypot(food.x - c.x, food.y - c.y);
         destX = food.x;
         destY = food.y;
-        desiredSpeed = c.profile.speed * 1.85;
 
-        if (bestFoodDist < 34) {
-          // エサをパクッと食べた！
+        const chaseBoost = food.type === 'rainbow' ? 2.4 : food.type === 'dash' ? 2.2 : 1.85;
+        desiredSpeed = Math.max(desiredSpeed, c.profile.speed * chaseBoost);
+
+        const eatRadius = c.rainbowTimer > 0 ? 48 : 36;
+        if (actualDist < eatRadius) {
           this.foods.splice(targetFoodIndex, 1);
-          c.happyTimer = 0.55;
-          this.spawnBubbleBurst(food.x, food.y, 6);
-          this.spawnSparkles(food.x, food.y, '#ffe082');
-          this.showFloatingLabel(c.x, c.y - 36, 'パクッ！');
-          if (this.callbacks.onEat) this.callbacks.onEat();
+          this.handleCreatureAteFood(c, food);
         }
       } else {
         c.retargetTimer -= dt;
@@ -611,7 +1033,7 @@ export class AquariumEngine {
         if (dist < 44 || c.retargetTimer <= 0) {
           c.targetX = this.pickTargetX();
           c.targetY = this.pickTargetY(c.profile);
-          c.retargetTimer = 3 + Math.random() * 4.5;
+          c.retargetTimer = c.dashTimer > 0 ? 1.1 : 3 + Math.random() * 4.5;
           destX = c.targetX;
           destY = c.targetY;
         }
@@ -623,8 +1045,8 @@ export class AquariumEngine {
 
       if (dist > 1) {
         const desiredVx = (dx / dist) * desiredSpeed;
-        const desiredVy = (dy / dist) * desiredSpeed * (targetFoodIndex >= 0 ? 0.95 : 0.55);
-        const steer = Math.min(1, dt * (targetFoodIndex >= 0 ? 3.2 : 1.5));
+        const desiredVy = (dy / dist) * desiredSpeed * (targetFoodIndex >= 0 ? 0.98 : 0.58);
+        const steer = Math.min(1, dt * (targetFoodIndex >= 0 ? 3.8 : c.dashTimer > 0 ? 3.2 : 1.55));
         c.vx += (desiredVx - c.vx) * steer;
         c.vy += (desiredVy - c.vy) * steer;
       }
@@ -635,7 +1057,7 @@ export class AquariumEngine {
 
       const padX = Math.min(68, this.width * 0.1);
       const minY = 66;
-      const maxY = Math.max(120, this.height - 96);
+      const maxY = Math.max(140, this.height - 135);
 
       if (c.x < padX) {
         c.x = padX;
@@ -657,7 +1079,7 @@ export class AquariumEngine {
 
       if (Math.abs(c.vx) > 6) {
         const targetFlip = c.vx >= 0 ? 1 : -1;
-        c.flipScale += (targetFlip - c.flipScale) * Math.min(1, dt * 7.5);
+        c.flipScale += (targetFlip - c.flipScale) * Math.min(1, dt * 8);
       }
     }
   }
@@ -668,7 +1090,6 @@ export class AquariumEngine {
     const h = this.height;
     const isNight = this.timeOfDay === 'night';
 
-    // 1. リアルな水中背景写真（クロスフェード対応・読込前は海のグラデーション）
     if (this.bgImage || this.prevBgImage) {
       this.drawPhotoBackground(ctx, w, h, isNight);
     } else {
@@ -687,26 +1108,16 @@ export class AquariumEngine {
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 2. ゆらめく光のカーテン（昼は太陽光、夜は月光）
     this.drawSunbeams(ctx, w, h, isNight);
-
-    // 3. マリンスノー（夜はほんのり青白く光る夜光虫風）
     this.drawMarineSnow(ctx, isNight);
-
-    // 4. エサ
+    this.drawPearlClam(ctx);
     this.drawFoods(ctx);
-
-    // 5. 泳ぐ生き物たち
     this.drawCreatures(ctx, isNight);
-
-    // 6. 長押しリング・波紋・キラキラ・泡・名前吹き出し
     this.drawLongPressRing(ctx, now);
     this.drawRipples(ctx);
     this.drawSparkles(ctx);
     this.drawBubbles(ctx);
     this.drawFloatingLabels(ctx);
-
-    // 7. 水槽ガラスのうっすらビネット
     this.drawTankVignette(ctx, w, h, isNight);
   }
 
@@ -730,10 +1141,6 @@ export class AquariumEngine {
     ctx.restore();
   }
 
-  /**
-   * リアルな水中写真をスマホ縦・タブレット横のどちらにも美しくカバー描画し、
-   * テーマ切替時のクロスフェードと水中の微細なゆらぎを加える
-   */
   drawPhotoBackground(ctx, w, h, isNight) {
     if (this.prevBgImage && this.bgFadeProgress < 1) {
       this.drawSingleBgCover(ctx, this.prevBgImage, w, h, 1);
@@ -744,7 +1151,6 @@ export class AquariumEngine {
       this.drawSingleBgCover(ctx, this.bgImage, w, h, 1);
     }
 
-    // 絵が水中でより見やすく映えるように、時間帯に合わせた透明ベールを重ねる
     const tint = ctx.createLinearGradient(0, 0, 0, h);
     if (isNight) {
       tint.addColorStop(0, 'rgba(5, 22, 48, 0.16)');
@@ -796,7 +1202,6 @@ export class AquariumEngine {
     for (const m of this.marineSnow) {
       const shimmer = 0.55 + 0.45 * Math.sin(this.elapsed * (isNight ? 2.8 : 2.0) + m.phase);
       if (isNight) {
-        // 夜は夜光虫（バイオルミネッセンス）のように青白くきらめく
         ctx.fillStyle = `rgba(140, 240, 255, ${Math.min(0.85, m.alpha * 1.75 * shimmer)})`;
         ctx.shadowColor = 'rgba(100, 230, 255, 0.75)';
         ctx.shadowBlur = 7;
@@ -810,21 +1215,147 @@ export class AquariumEngine {
     ctx.restore();
   }
 
+  /**
+   * 海底に現れる「きらきら貝がら（真珠）」を描画
+   */
+  drawPearlClam(ctx) {
+    if (!this.clam) return;
+    const { x, y, scale, phase } = this.clam;
+    const pulse = 1 + Math.sin(this.elapsed * 4 + phase) * 0.06;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * pulse, scale * pulse);
+
+    // やわらかな光のオーラ
+    const glow = ctx.createRadialGradient(0, -4, 4, 0, -4, 42);
+    glow.addColorStop(0, 'rgba(255, 245, 190, 0.72)');
+    glow.addColorStop(0.55, 'rgba(255, 190, 230, 0.28)');
+    glow.addColorStop(1, 'rgba(255, 220, 240, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, -4, 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 下側の貝殻
+    ctx.fillStyle = '#f48fb1';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 22, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 輝く真珠
+    const pearlGrad = ctx.createRadialGradient(-3, -4, 1, 0, -1, 10);
+    pearlGrad.addColorStop(0, '#ffffff');
+    pearlGrad.addColorStop(0.6, '#fff8e1');
+    pearlGrad.addColorStop(1, '#f8bbd0');
+    ctx.fillStyle = pearlGrad;
+    ctx.beginPath();
+    ctx.arc(0, -1, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 上側の貝殻（少し開いて真珠がのぞく）
+    ctx.fillStyle = '#f06292';
+    ctx.beginPath();
+    ctx.moveTo(-21, 3);
+    ctx.quadraticCurveTo(0, -24, 21, 3);
+    ctx.quadraticCurveTo(0, -8, -21, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   drawFoods(ctx) {
     if (this.foods.length === 0) return;
     ctx.save();
     for (const f of this.foods) {
-      ctx.fillStyle = '#ffcf56';
-      ctx.shadowColor = 'rgba(255, 224, 110, 0.7)';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff6d6';
-      ctx.beginPath();
-      ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.3, f.r * 0.35, 0, Math.PI * 2);
-      ctx.fill();
+      if (f.type === 'dash') {
+        // 赤いエビ風ダッシュエサ
+        ctx.fillStyle = '#ff5a5f';
+        ctx.shadowColor = 'rgba(255, 90, 95, 0.75)';
+        ctx.shadowBlur = 9;
+        ctx.beginPath();
+        ctx.ellipse(f.x, f.y, f.r * 1.25, f.r * 0.85, Math.sin(this.elapsed * 6 + f.phase) * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffd6d8';
+        ctx.beginPath();
+        ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.2, f.r * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (f.type === 'float') {
+        // ピンクのふわふわ浮くエサ
+        ctx.fillStyle = '#ff99cc';
+        ctx.shadowColor = 'rgba(255, 165, 215, 0.8)';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (f.type === 'rainbow') {
+        // 七色に輝くミラクルエサ
+        const hue = (this.elapsed * 220 + f.phase * 60) % 360;
+        ctx.fillStyle = `hsl(${hue}, 95%, 66%)`;
+        ctx.shadowColor = `hsl(${(hue + 50) % 360}, 100%, 72%)`;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(f.x - f.r * 0.25, f.y - f.r * 0.25, f.r * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // いつもの黄色エサ
+        ctx.fillStyle = '#ffcf56';
+        ctx.shadowColor = 'rgba(255, 224, 110, 0.7)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff6d6';
+        ctx.beginPath();
+        ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.3, f.r * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
+    ctx.restore();
+  }
+
+  /**
+   * 成長ランク2（銀）・3（金）の王冠を生き物の頭上に描画する
+   */
+  drawCrown(ctx, drawH, rank) {
+    const crownY = -drawH * 0.5 - 6;
+    const isGold = rank >= 3;
+    ctx.save();
+    ctx.translate(0, crownY);
+    ctx.fillStyle = isGold ? '#ffd54f' : '#e2ecf5';
+    ctx.strokeStyle = isGold ? '#b26a00' : '#587187';
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(-12, 6);
+    ctx.lineTo(-14, -7);
+    ctx.lineTo(-5, 0);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(14, -7);
+    ctx.lineTo(12, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 宝石ドット
+    ctx.fillStyle = isGold ? '#ff5252' : '#40c4ff';
+    ctx.beginPath();
+    ctx.arc(0, 1.5, 2.3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -834,24 +1365,35 @@ export class AquariumEngine {
     for (const c of this.creatures) {
       const maxDim = Math.max(c.imgWidth, c.imgHeight) || 1;
       const happyPop = c.happyTimer > 0 ? 1 + Math.sin((c.happyTimer / 0.7) * Math.PI) * 0.16 : 1;
-      const drawScale = (baseSize / maxDim) * c.profile.scale * c.entryScale * happyPop;
+      const rainbowGrow = c.rainbowTimer > 0 ? 1.32 : 1.0;
+      const drawScale = (baseSize / maxDim) * c.profile.scale * c.entryScale * happyPop * rainbowGrow;
       const drawW = c.imgWidth * drawScale;
       const drawH = c.imgHeight * drawScale;
 
       const facingSign = c.facing === 'left' ? -1 : 1;
       const scaleX = c.flipScale * facingSign;
 
-      const speedNorm = Math.min(1.6, Math.hypot(c.vx, c.vy) / 55);
-      const wiggle = Math.sin(this.elapsed * (4.4 + c.profile.wobbleFreq) + c.phase) * 0.055 * speedNorm;
-      const pitch = Math.max(-0.26, Math.min(0.26, c.vy / 210)) * (c.flipScale >= 0 ? 1 : -1);
+      const speedNorm = Math.min(2.2, Math.hypot(c.vx, c.vy) / 55);
+      const wiggleRate = c.dashTimer > 0 ? 12 : 4.4 + c.profile.wobbleFreq;
+      const wiggle = Math.sin(this.elapsed * wiggleRate + c.phase) * 0.06 * speedNorm;
+      const pitch = Math.max(-0.28, Math.min(0.28, c.vy / 210)) * (c.flipScale >= 0 ? 1 : -1);
+      const spinAngle = c.spinTimer > 0 ? (1 - c.spinTimer / 0.72) * Math.PI * 2 * (c.flipScale >= 0 ? 1 : -1) : 0;
 
       ctx.save();
       ctx.translate(c.x, c.y);
-      ctx.rotate(pitch + wiggle);
-      ctx.scale(scaleX, 1);
+      ctx.rotate(pitch + wiggle + spinAngle);
 
-      if (isNight) {
-        // 夜の海ではほのかな蒼白い輪郭光で手書きの生き物が幻想的に浮かび上がる
+      // 虹色スター状態または夜の輪郭光
+      if (c.rainbowTimer > 0) {
+        const hue = (this.elapsed * 260 + c.phase * 80) % 360;
+        ctx.shadowColor = `hsla(${hue}, 100%, 68%, 0.9)`;
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 0;
+      } else if (c.dashTimer > 0) {
+        ctx.shadowColor = 'rgba(255, 110, 90, 0.65)';
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 0;
+      } else if (isNight) {
         ctx.shadowColor = 'rgba(130, 225, 255, 0.42)';
         ctx.shadowBlur = 16;
         ctx.shadowOffsetY = 0;
@@ -861,7 +1403,19 @@ export class AquariumEngine {
         ctx.shadowOffsetY = 6;
       }
 
+      ctx.save();
+      ctx.scale(scaleX, 1);
       ctx.drawImage(c.image, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+
+      // 成長王冠（ランク2以上）を反転させずに可愛く頭上に描画
+      const rank = getGrowthRank(c.eatCount);
+      if (rank >= 2) {
+        ctx.shadowBlur = 4;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+        this.drawCrown(ctx, drawH, rank);
+      }
+
       ctx.restore();
     }
   }
