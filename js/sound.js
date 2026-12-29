@@ -122,6 +122,55 @@ export class SoundEffects {
     });
   }
 
+  /** 🌊 なみ＆ダンス！（大きな波しぶき＋リズミカルなダンスメロディ） */
+  playWaveDance() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const duration = 0.65;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(1400, now + 0.28);
+    filter.frequency.exponentialRampToValueAtTime(360, now + duration);
+    filter.Q.value = 0.9;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.01, now);
+    nGain.gain.linearRampToValueAtTime(0.18, now + 0.22);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    const danceNotes = [
+      [523.25, 0.18],
+      [659.25, 0.3],
+      [783.99, 0.42],
+      [659.25, 0.54],
+      [880.0, 0.66],
+      [1046.5, 0.78],
+      [880.0, 0.92],
+      [1046.5, 1.06],
+    ];
+    for (const [freq, offset] of danceNotes) {
+      this.playTone(freq, offset, 0.15, 'triangle', 0.085);
+    }
+  }
+
   /** ザブーン＆チャラーン（スワイプで水槽へ飛び込んだ！） */
   playSplash() {
     const ctx = this.ensureContext();
