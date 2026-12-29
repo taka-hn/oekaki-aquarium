@@ -589,6 +589,7 @@ export class AquariumEngine {
       targetY: this.pickTargetY(profile),
       retargetTimer: 2 + Math.random() * 4,
       phase: Math.random() * Math.PI * 2,
+      swimCycle: Math.random() * Math.PI * 2,
       flipScale: initialDir,
       entryScale: animateEntry ? (hasCustomStart ? 0.82 : 0.15) : 1,
       happyTimer: 0,
@@ -1015,6 +1016,15 @@ export class AquariumEngine {
       if (c.dashTimer > 0) c.dashTimer = Math.max(0, c.dashTimer - dt);
       if (c.spinTimer > 0) c.spinTimer = Math.max(0, c.spinTimer - dt);
       if (c.rainbowTimer > 0) c.rainbowTimer = Math.max(0, c.rainbowTimer - dt);
+
+      // 泳ぐ速さ・ダッシュ・ダンスに応じて体のクネクネ波位相を滑らかに進める
+      const curSpeedNorm = Math.min(2.4, Math.hypot(c.vx, c.vy) / 55);
+      const cycleFreq =
+        4.2 +
+        curSpeedNorm * 4.4 +
+        (c.dashTimer > 0 ? 7.5 : 0) +
+        (c.danceTimer > 0 ? 6.5 : 0);
+      c.swimCycle = (c.swimCycle || 0) + dt * cycleFreq;
       if (c.danceTimer > 0) {
         c.danceTimer = Math.max(0, c.danceTimer - dt);
         c.danceNoteTimer -= dt;
@@ -1514,6 +1524,57 @@ export class AquariumEngine {
     ctx.restore();
   }
 
+  /**
+   * 描いた生き物を14分割の進行波スライスで描画し、頭は安定させながら体としっぽをクネクネしならせて泳がせる
+   */
+  drawUndulatingBody(ctx, c, drawW, drawH, speedNorm) {
+    const slices = 14;
+    const srcW = c.image.naturalWidth || c.imgWidth;
+    const srcH = c.image.naturalHeight || c.imgHeight;
+    if (!srcW || !srcH) return;
+
+    const srcSliceW = srcW / slices;
+    const dstSliceW = drawW / slices;
+    const isLeftFacing = c.facing === 'left';
+
+    // 速度・ダッシュ・ダンスに応じたしなり振幅
+    const ampRatio =
+      c.danceTimer > 0
+        ? 0.145
+        : c.dashTimer > 0
+          ? 0.125
+          : 0.068 + Math.min(0.045, speedNorm * 0.025);
+    const maxAmp = drawH * ampRatio;
+    const cycle = c.swimCycle || 0;
+
+    for (let i = 0; i < slices; i++) {
+      const u = (i + 0.5) / slices;
+      // 頭側 (0) は落ち着かせ、胴体からしっぽ側 (1) に向かってしなりを大きくする
+      const tailDist = isLeftFacing ? u : 1 - u;
+      const envelope = Math.pow(tailDist, 1.48);
+      const wave = Math.sin(cycle - tailDist * 3.8);
+      const offsetY = wave * maxAmp * envelope;
+      const breathH = drawH * (1 + Math.cos(cycle - tailDist * 3.8) * 0.028 * envelope);
+
+      const sx = i * srcSliceW;
+      const dx = -drawW / 2 + i * dstSliceW;
+      const dy = -breathH / 2 + offsetY;
+
+      // 0.8px の極小オーバーラップで Retina 端末の継ぎ目（1px隙間）を完全に防止
+      ctx.drawImage(
+        c.image,
+        sx,
+        0,
+        srcSliceW,
+        srcH,
+        dx,
+        dy,
+        dstSliceW + 0.85,
+        breathH
+      );
+    }
+  }
+
   drawCreatures(ctx, isNight) {
     const baseSize = this.getBaseCreatureSize();
 
@@ -1529,8 +1590,8 @@ export class AquariumEngine {
       const scaleX = c.flipScale * facingSign;
 
       const speedNorm = Math.min(2.2, Math.hypot(c.vx, c.vy) / 55);
-      const wiggleRate = c.danceTimer > 0 ? 15 : c.dashTimer > 0 ? 12 : 4.4 + c.profile.wobbleFreq;
-      const wiggleAmp = c.danceTimer > 0 && c.danceStyle === 1 ? 0.24 : 0.06 * speedNorm;
+      const wiggleRate = c.danceTimer > 0 ? 14 : 4.2 + c.profile.wobbleFreq;
+      const wiggleAmp = c.danceTimer > 0 && c.danceStyle === 1 ? 0.2 : 0.025 * speedNorm;
       const wiggle = Math.sin(this.elapsed * wiggleRate + c.phase) * wiggleAmp;
       const pitch = Math.max(-0.34, Math.min(0.34, c.vy / 210)) * (c.flipScale >= 0 ? 1 : -1);
       const spinAngle = c.spinTimer > 0 ? (1 - c.spinTimer / 0.72) * Math.PI * 2 * (c.flipScale >= 0 ? 1 : -1) : 0;
@@ -1539,41 +1600,50 @@ export class AquariumEngine {
           ? Math.sin(c.danceTimer * 4.2) * Math.PI * 2
           : 0;
       const danceStretch =
-        c.danceTimer > 0 ? 1 + Math.sin(this.elapsed * 16 + c.phase) * 0.1 : 1;
+        c.danceTimer > 0 ? 1 + Math.sin(this.elapsed * 16 + c.phase) * 0.09 : 1;
 
       ctx.save();
       ctx.translate(c.x, c.y);
       ctx.rotate(pitch + wiggle + spinAngle + danceSpin);
 
+      // 軽量で美しい水中オーラ・影（14スライス描画の高速化＆継ぎ目影防止）
+      const auraR = Math.max(drawW, drawH) * 0.62;
       if (c.rainbowTimer > 0) {
         const hue = (this.elapsed * 260 + c.phase * 80) % 360;
-        ctx.shadowColor = `hsla(${hue}, 100%, 68%, 0.9)`;
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 0;
-      } else if (c.danceTimer > 0) {
-        ctx.shadowColor = 'rgba(155, 246, 255, 0.72)';
-        ctx.shadowBlur = 18;
-        ctx.shadowOffsetY = 0;
-      } else if (c.dashTimer > 0) {
-        ctx.shadowColor = 'rgba(255, 110, 90, 0.65)';
-        ctx.shadowBlur = 16;
-        ctx.shadowOffsetY = 0;
-      } else if (isNight) {
-        ctx.shadowColor = 'rgba(130, 225, 255, 0.42)';
-        ctx.shadowBlur = 16;
-        ctx.shadowOffsetY = 0;
+        const g = ctx.createRadialGradient(0, 0, auraR * 0.15, 0, 0, auraR);
+        g.addColorStop(0, `hsla(${hue}, 100%, 72%, 0.45)`);
+        g.addColorStop(1, `hsla(${hue}, 100%, 72%, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (c.danceTimer > 0 || c.dashTimer > 0 || isNight) {
+        const col =
+          c.dashTimer > 0
+            ? 'rgba(255, 115, 95, 0.34)'
+            : c.danceTimer > 0
+              ? 'rgba(155, 246, 255, 0.34)'
+              : 'rgba(130, 225, 255, 0.22)';
+        const g = ctx.createRadialGradient(0, 0, auraR * 0.12, 0, 0, auraR);
+        g.addColorStop(0, col);
+        g.addColorStop(1, 'rgba(130, 225, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        ctx.shadowColor = 'rgba(3, 28, 54, 0.34)';
-        ctx.shadowBlur = 12;
-        ctx.shadowOffsetY = 6;
+        // 昼モード：水中の柔らかな落ち影
+        ctx.fillStyle = 'rgba(3, 28, 54, 0.16)';
+        ctx.beginPath();
+        ctx.ellipse(0, drawH * 0.36, drawW * 0.38, drawH * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       ctx.save();
       ctx.scale(scaleX * danceStretch, 2 - danceStretch);
-      ctx.drawImage(c.image, -drawW / 2, -drawH / 2, drawW, drawH);
+      this.drawUndulatingBody(ctx, c, drawW, drawH, speedNorm);
       ctx.restore();
 
-      // 成長王冠（ランク2以上）を反転させずに可愛く頭上に描画
       const rank = getGrowthRank(c.eatCount);
       if (rank >= 2) {
         ctx.shadowBlur = 4;
