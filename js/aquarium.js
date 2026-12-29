@@ -55,6 +55,10 @@ export class AquariumEngine {
     // 選択中のエサ種類 ('normal' | 'dash' | 'float' | 'rainbow')
     this.selectedFoodType = 'normal';
 
+    // 🌊 なみ＆ダンスイベント
+    this.waveEvent = null;
+    this.musicNotes = [];
+
     // 海底のきらきら貝がら（たからさがし）
     this.clam = null;
     this.eatsSinceClam = 0;
@@ -334,6 +338,38 @@ export class AquariumEngine {
   }
 
   /**
+   * 🌊 波を起こして水槽の生き物たちが飛び跳ねて踊り出すパーティー演出！
+   */
+  triggerWaveDance() {
+    this.waveEvent = {
+      progress: 0,
+      duration: 2.8,
+      triggeredIds: new Set(),
+      bubbleTimer: 0,
+    };
+    this.showFloatingLabel(this.width * 0.5, 112, '🌊 ざぶーん！ なみダンス♪');
+  }
+
+  spawnMusicNote(x, y) {
+    const symbols = ['♪', '♫', '★'];
+    const colors = ['#ffe082', '#9bf6ff', '#ff99cc', '#caffbf'];
+    this.musicNotes.push({
+      x: x + (Math.random() - 0.5) * 32,
+      y: y - 16,
+      vx: (Math.random() - 0.5) * 28,
+      vy: -(36 + Math.random() * 28),
+      symbol: symbols[Math.floor(Math.random() * symbols.length)],
+      color: colors[Math.floor(Math.random() * colors.length)],
+      alpha: 1,
+      size: 16 + Math.random() * 7,
+      phase: Math.random() * Math.PI * 2,
+    });
+    if (this.musicNotes.length > 36) {
+      this.musicNotes.shift();
+    }
+  }
+
+  /**
    * 海底のきらきら貝がらを出現させる（下部ボタンとかぶらない安全高さに配置）
    */
   spawnPearlClam() {
@@ -559,6 +595,9 @@ export class AquariumEngine {
       dashTimer: 0,
       spinTimer: 0,
       rainbowTimer: 0,
+      danceTimer: 0,
+      danceStyle: 0,
+      danceNoteTimer: 0,
       trailTimer: 0,
     };
 
@@ -752,6 +791,46 @@ export class AquariumEngine {
       if (this.bgFadeProgress >= 1) this.prevBgImage = null;
     }
 
+    // 🌊 なみ＆ダンスの進行更新
+    if (this.waveEvent) {
+      const ev = this.waveEvent;
+      ev.progress += dt / ev.duration;
+      const waveX = -110 + ev.progress * (this.width + 240);
+
+      ev.bubbleTimer -= dt;
+      if (ev.bubbleTimer <= 0 && waveX > 0 && waveX < this.width) {
+        ev.bubbleTimer = 0.06;
+        const by = this.height * (0.24 + Math.random() * 0.52);
+        this.spawnBubbleBurst(waveX, by, 3);
+      }
+
+      for (const c of this.creatures) {
+        if (!ev.triggeredIds.has(c.id) && waveX >= c.x - 36) {
+          ev.triggeredIds.add(c.id);
+          c.danceTimer = 3.0;
+          c.danceStyle = Math.floor(Math.random() * 3);
+          c.danceNoteTimer = 0.1;
+          c.vy = -(165 + Math.random() * 65);
+          c.vx = (c.vx >= 0 ? 1 : -1) * Math.max(85, c.profile.speed * 1.5);
+          this.ripples.push({ x: c.x, y: c.y, r: 8, maxR: 64, alpha: 0.72, lineWidth: 3 });
+          this.spawnSparkles(c.x, c.y, '#9bf6ff', 8);
+          this.spawnMusicNote(c.x, c.y);
+        }
+      }
+
+      if (ev.progress >= 1) {
+        this.waveEvent = null;
+      }
+    }
+
+    for (let i = this.musicNotes.length - 1; i >= 0; i--) {
+      const mn = this.musicNotes[i];
+      mn.x += (mn.vx + Math.sin(this.elapsed * 5 + mn.phase) * 14) * dt;
+      mn.y += mn.vy * dt;
+      mn.alpha -= dt * 0.72;
+      if (mn.alpha <= 0) this.musicNotes.splice(i, 1);
+    }
+
     // 30秒まんぷくチャレンジのタイマー更新
     if (this.challenge.active) {
       this.challenge.timeLeft = Math.max(0, this.challenge.timeLeft - dt);
@@ -936,6 +1015,18 @@ export class AquariumEngine {
       if (c.dashTimer > 0) c.dashTimer = Math.max(0, c.dashTimer - dt);
       if (c.spinTimer > 0) c.spinTimer = Math.max(0, c.spinTimer - dt);
       if (c.rainbowTimer > 0) c.rainbowTimer = Math.max(0, c.rainbowTimer - dt);
+      if (c.danceTimer > 0) {
+        c.danceTimer = Math.max(0, c.danceTimer - dt);
+        c.danceNoteTimer -= dt;
+        if (c.danceNoteTimer <= 0) {
+          c.danceNoteTimer = 0.42 + Math.random() * 0.35;
+          this.spawnMusicNote(c.x, c.y);
+          if (c.danceStyle === 2 && c.y > this.height * 0.28) {
+            c.vy = -(135 + Math.random() * 55);
+            this.spawnBubbleBurst(c.x, c.y + 16, 4);
+          }
+        }
+      }
 
       // ダッシュ中・にじいろ中・成長ランク★1以上は軌跡エフェクトを出す
       c.trailTimer -= dt;
@@ -1051,6 +1142,19 @@ export class AquariumEngine {
         c.vy += (desiredVy - c.vy) * steer;
       }
 
+      if (c.danceTimer > 0) {
+        c.vy += 260 * dt;
+        if (c.y > this.height * 0.68 && c.vy > 0) {
+          c.vy = -(120 + Math.random() * 65);
+          this.spawnBubbleBurst(c.x, c.y + 12, 4);
+        }
+        if (c.y < 52 && c.vy < 0) {
+          c.vy = Math.abs(c.vy) * 0.45;
+          this.ripples.push({ x: c.x, y: 54, r: 8, maxR: 58, alpha: 0.78, lineWidth: 3 });
+          this.spawnBubbleBurst(c.x, 56, 7);
+        }
+      }
+
       const bobVy = Math.cos(this.elapsed * c.profile.wobbleFreq + c.phase) * c.profile.wobbleAmp;
       c.x += c.vx * dt;
       c.y += (c.vy + bobVy) * dt;
@@ -1110,15 +1214,66 @@ export class AquariumEngine {
 
     this.drawSunbeams(ctx, w, h, isNight);
     this.drawMarineSnow(ctx, isNight);
+    this.drawWaveRibbon(ctx, w, h);
     this.drawPearlClam(ctx);
     this.drawFoods(ctx);
     this.drawCreatures(ctx, isNight);
     this.drawLongPressRing(ctx, now);
     this.drawRipples(ctx);
     this.drawSparkles(ctx);
+    this.drawMusicNotes(ctx);
     this.drawBubbles(ctx);
     this.drawFloatingLabels(ctx);
     this.drawTankVignette(ctx, w, h, isNight);
+  }
+
+  drawWaveRibbon(ctx, w, h) {
+    if (!this.waveEvent) return;
+    const p = this.waveEvent.progress;
+    const waveX = -110 + p * (w + 240);
+    const fade = Math.sin(Math.min(1, p) * Math.PI);
+    if (fade <= 0.01) return;
+
+    ctx.save();
+    for (let layer = 0; layer < 2; layer++) {
+      const offsetX = layer === 0 ? 0 : -46;
+      const bandW = layer === 0 ? 110 : 75;
+      const alpha = (layer === 0 ? 0.34 : 0.2) * fade;
+
+      const grad = ctx.createLinearGradient(waveX + offsetX - bandW, 0, waveX + offsetX + bandW * 0.5, 0);
+      grad.addColorStop(0, 'rgba(180, 245, 255, 0)');
+      grad.addColorStop(0.55, `rgba(185, 246, 255, ${alpha})`);
+      grad.addColorStop(0.85, `rgba(255, 255, 255, ${alpha * 1.35})`);
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(waveX + offsetX - bandW, 0);
+      for (let y = 0; y <= h + 30; y += 30) {
+        const curve = Math.sin(y * 0.018 - this.elapsed * 9 + layer * 1.4) * 26;
+        ctx.lineTo(waveX + offsetX + bandW * 0.45 + curve, y);
+      }
+      ctx.lineTo(waveX + offsetX - bandW, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawMusicNotes(ctx) {
+    if (this.musicNotes.length === 0) return;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const mn of this.musicNotes) {
+      ctx.globalAlpha = Math.max(0, mn.alpha);
+      ctx.font = `900 ${Math.round(mn.size)}px "Hiragino Maru Gothic ProN", sans-serif`;
+      ctx.fillStyle = mn.color;
+      ctx.shadowColor = 'rgba(4, 28, 52, 0.45)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(mn.symbol, mn.x, mn.y);
+    }
+    ctx.restore();
   }
 
   drawSingleBgCover(ctx, img, w, h, alpha) {
@@ -1374,20 +1529,30 @@ export class AquariumEngine {
       const scaleX = c.flipScale * facingSign;
 
       const speedNorm = Math.min(2.2, Math.hypot(c.vx, c.vy) / 55);
-      const wiggleRate = c.dashTimer > 0 ? 12 : 4.4 + c.profile.wobbleFreq;
-      const wiggle = Math.sin(this.elapsed * wiggleRate + c.phase) * 0.06 * speedNorm;
-      const pitch = Math.max(-0.28, Math.min(0.28, c.vy / 210)) * (c.flipScale >= 0 ? 1 : -1);
+      const wiggleRate = c.danceTimer > 0 ? 15 : c.dashTimer > 0 ? 12 : 4.4 + c.profile.wobbleFreq;
+      const wiggleAmp = c.danceTimer > 0 && c.danceStyle === 1 ? 0.24 : 0.06 * speedNorm;
+      const wiggle = Math.sin(this.elapsed * wiggleRate + c.phase) * wiggleAmp;
+      const pitch = Math.max(-0.34, Math.min(0.34, c.vy / 210)) * (c.flipScale >= 0 ? 1 : -1);
       const spinAngle = c.spinTimer > 0 ? (1 - c.spinTimer / 0.72) * Math.PI * 2 * (c.flipScale >= 0 ? 1 : -1) : 0;
+      const danceSpin =
+        c.danceTimer > 0 && c.danceStyle === 0
+          ? Math.sin(c.danceTimer * 4.2) * Math.PI * 2
+          : 0;
+      const danceStretch =
+        c.danceTimer > 0 ? 1 + Math.sin(this.elapsed * 16 + c.phase) * 0.1 : 1;
 
       ctx.save();
       ctx.translate(c.x, c.y);
-      ctx.rotate(pitch + wiggle + spinAngle);
+      ctx.rotate(pitch + wiggle + spinAngle + danceSpin);
 
-      // 虹色スター状態または夜の輪郭光
       if (c.rainbowTimer > 0) {
         const hue = (this.elapsed * 260 + c.phase * 80) % 360;
         ctx.shadowColor = `hsla(${hue}, 100%, 68%, 0.9)`;
         ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 0;
+      } else if (c.danceTimer > 0) {
+        ctx.shadowColor = 'rgba(155, 246, 255, 0.72)';
+        ctx.shadowBlur = 18;
         ctx.shadowOffsetY = 0;
       } else if (c.dashTimer > 0) {
         ctx.shadowColor = 'rgba(255, 110, 90, 0.65)';
@@ -1404,7 +1569,7 @@ export class AquariumEngine {
       }
 
       ctx.save();
-      ctx.scale(scaleX, 1);
+      ctx.scale(scaleX * danceStretch, 2 - danceStretch);
       ctx.drawImage(c.image, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
