@@ -67,6 +67,7 @@ const elements = {
   infoModal: document.getElementById('info-modal'),
   infoCloseBtn: document.getElementById('info-close-btn'),
   infoCount: document.getElementById('info-count'),
+  bgmToggle: document.getElementById('bgm-toggle'),
   pwaInstallBox: document.getElementById('pwa-install-box'),
   pwaInstallDesc: document.getElementById('pwa-install-desc'),
   pwaInstallBtn: document.getElementById('pwa-install-btn'),
@@ -148,6 +149,7 @@ async function applyTheme(ocean, timeOfDay, notify = false) {
   currentOcean = ocean;
   currentTimeOfDay = timeOfDay;
   aquarium.setTheme(ocean, timeOfDay);
+  sound.setMood(timeOfDay);
   updateThemeUI();
   await setSetting('oceanTheme', ocean);
   await setSetting('timeOfDay', timeOfDay);
@@ -591,13 +593,33 @@ function bindEvents() {
     });
   }
 
-  // 効果音 ON / OFF
+  // 最初のタップ操作でやさしい水中BGMを静かにアンロック開始（ブラウザ自動再生ポリシー準拠）
+  const unlockAudio = () => {
+    sound.unlockAndStartBgm();
+  };
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+
+  // 効果音・BGM 全体オン／オフ
   elements.soundBtn.addEventListener('click', async () => {
     sound.setEnabled(!sound.enabled);
     updateSoundUI();
     await setSetting('soundEnabled', sound.enabled);
-    if (sound.enabled) sound.playBubble();
-    showToast(sound.enabled ? 'こうかおん：オン' : 'こうかおん：オフ', 1800);
+    if (sound.enabled) {
+      sound.unlockAndStartBgm();
+      sound.playBubble();
+    }
+    showToast(sound.enabled ? 'おと：オン' : 'おと：オフ', 1800);
+  });
+
+  // やさしい水中BGM 個別オン／オフ
+  elements.bgmToggle.addEventListener('change', async (event) => {
+    const on = Boolean(event.target.checked);
+    sound.setBgmEnabled(on);
+    await setSetting('bgmEnabled', on);
+    if (on && sound.enabled) {
+      sound.unlockAndStartBgm();
+    }
+    showToast(on ? 'すいちゅうBGM：オン' : 'すいちゅうBGM：オフ', 1800);
   });
 
   // おうちの方へモーダル
@@ -769,13 +791,17 @@ async function init() {
   currentOcean = ['kanagawa', 'okinawa', 'australia'].includes(savedOcean) ? savedOcean : 'okinawa';
   currentTimeOfDay = savedTime === 'night' ? 'night' : 'day';
   aquarium.setTheme(currentOcean, currentTimeOfDay);
+  sound.setMood(currentTimeOfDay);
   updateThemeUI();
 
   // DB読み込みを待たずに水槽描画を最優先で開始する
   aquarium.start();
 
   const savedSound = await getSetting('soundEnabled', true);
+  const savedBgm = await getSetting('bgmEnabled', true);
   sound.setEnabled(savedSound !== false);
+  sound.setBgmEnabled(savedBgm !== false);
+  elements.bgmToggle.checked = sound.bgmEnabled;
   updateSoundUI();
 
   await requestPersistentStorage();
