@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oekaki-aquarium-v4';
+const CACHE_NAME = 'oekaki-aquarium-v5';
 
 const APP_ASSETS = [
   './',
