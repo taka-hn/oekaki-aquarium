@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oekaki-aquarium-v3';
+const CACHE_NAME = 'oekaki-aquarium-v4';
 
 const APP_ASSETS = [
   './',
@@ -9,6 +9,7 @@ const APP_ASSETS = [
   './js/aquarium.js',
   './js/cropEditor.js',
   './js/db.js',
+  './js/drawPad.js',
   './js/imageProcessor.js',
   './js/launchStage.js',
   './js/sound.js',
