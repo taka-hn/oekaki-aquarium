@@ -12,6 +12,7 @@ import {
 } from './db.js';
 import { loadNormalizedSourceCanvas } from './imageProcessor.js';
 import { CutoutEditor } from './cropEditor.js';
+import { DrawPad } from './drawPad.js';
 import { LaunchStage } from './launchStage.js';
 import { AquariumEngine, createSwimProfile } from './aquarium.js';
 import { ZukanController } from './zukan.js';
@@ -48,6 +49,7 @@ const elements = {
   hudComboPill: document.getElementById('hud-combo-pill'),
   hudComboVal: document.getElementById('hud-combo-val'),
   challengeStopBtn: document.getElementById('challenge-stop-btn'),
+  waveDanceBtn: document.getElementById('wave-dance-btn'),
   challengeResultModal: document.getElementById('challenge-result-modal'),
   challengeRecordBadge: document.getElementById('challenge-record-badge'),
   resultScoreVal: document.getElementById('result-score-val'),
@@ -57,6 +59,7 @@ const elements = {
   challengeRetryBtn: document.getElementById('challenge-retry-btn'),
   cameraInput: document.getElementById('camera-input'),
   fileInput: document.getElementById('file-input'),
+  openDrawBtn: document.getElementById('open-draw-btn'),
   dropOverlay: document.getElementById('drop-overlay'),
   loadingOverlay: document.getElementById('loading-overlay'),
   loadingText: document.getElementById('loading-text'),
@@ -87,6 +90,7 @@ let deferredInstallPrompt = null;
 let currentOcean = 'okinawa';
 let currentTimeOfDay = 'day';
 let showerCooldownTimer = null;
+let waveCooldownTimer = null;
 const pendingEatSaves = new Map();
 
 function createId() {
@@ -362,6 +366,33 @@ const launchStage = new LaunchStage(
   }
 );
 
+// アプリ内手書きおえかきボード
+const drawPad = new DrawPad(
+  {
+    modal: document.getElementById('draw-modal'),
+    drawCanvas: document.getElementById('draw-canvas'),
+    guideCanvas: document.getElementById('draw-guide-canvas'),
+    colorRow: document.getElementById('draw-color-row'),
+    toolButtons: Array.from(document.querySelectorAll('.draw-tool-btn')),
+    sizeButtons: Array.from(document.querySelectorAll('.draw-size-btn')),
+    guideButtons: Array.from(document.querySelectorAll('.draw-guide-btn')),
+    flipFacingBtn: document.getElementById('draw-flip-facing-btn'),
+    facingText: document.getElementById('draw-facing-text'),
+    undoBtn: document.getElementById('draw-undo-btn'),
+    clearBtn: document.getElementById('draw-clear-btn'),
+    cancelBtn: document.getElementById('draw-cancel-btn'),
+    doneBtn: document.getElementById('draw-done-btn'),
+  },
+  {
+    onComplete: (creature) => {
+      elements.appShell.classList.add('is-launching');
+      launchStage.open(creature);
+    },
+    onCancel: () => {},
+    onError: (msg) => showToast(msg, 3400),
+  }
+);
+
 // 1タップ自動切り抜き ＆ 必要時のみ補正エディタ
 const cutoutEditor = new CutoutEditor(
   {
@@ -453,6 +484,22 @@ function bindEvents() {
 
   elements.cameraInput.addEventListener('change', onInputChange);
   elements.fileInput.addEventListener('change', onInputChange);
+  elements.openDrawBtn.addEventListener('click', () => {
+    sound.playPlop();
+    drawPad.open();
+  });
+
+  // 🌊 なみ＆ダンスボタン
+  elements.waveDanceBtn.addEventListener('click', () => {
+    if (elements.waveDanceBtn.disabled) return;
+    aquarium.triggerWaveDance();
+    sound.playWaveDance();
+    elements.waveDanceBtn.disabled = true;
+    clearTimeout(waveCooldownTimer);
+    waveCooldownTimer = setTimeout(() => {
+      elements.waveDanceBtn.disabled = false;
+    }, 3200);
+  });
 
   // 図鑑を開く
   elements.zukanBtn.addEventListener('click', () => zukan.openZukan());
