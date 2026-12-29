@@ -71,17 +71,23 @@
       </div>
     </header>
 
-    <!-- 30秒まんぷくチャレンジ ボタン ＆ プレイ中HUD -->
+    <!-- 30秒まんぷくチャレンジ ＆ 🌊なみダンスバー -->
     <div id="challenge-bar" class="challenge-bar hidden">
-      <button type="button" id="challenge-start-btn" class="challenge-start-btn">
-        🏆 30びょう チャレンジ
-      </button>
-      <div id="challenge-hud" class="challenge-hud hidden" aria-live="polite">
-        <span class="hud-pill hud-time">⏱ <strong id="hud-time-val">30</strong></span>
-        <span class="hud-pill hud-score">🍽 <strong id="hud-score-val">0</strong></span>
-        <span id="hud-combo-pill" class="hud-pill hud-combo hidden">🔥 <strong id="hud-combo-val">0</strong>コンボ</span>
-        <button type="button" id="challenge-stop-btn" class="hud-stop-btn" aria-label="チャレンジを やめる">×</button>
+      <div class="challenge-left">
+        <button type="button" id="challenge-start-btn" class="challenge-start-btn">
+          🏆 30びょう チャレンジ
+        </button>
+        <div id="challenge-hud" class="challenge-hud hidden" aria-live="polite">
+          <span class="hud-pill hud-time">⏱ <strong id="hud-time-val">30</strong></span>
+          <span class="hud-pill hud-score">🍽 <strong id="hud-score-val">0</strong></span>
+          <span id="hud-combo-pill" class="hud-pill hud-combo hidden">🔥 <strong id="hud-combo-val">0</strong>コンボ</span>
+          <button type="button" id="challenge-stop-btn" class="hud-stop-btn" aria-label="チャレンジを やめる">×</button>
+        </div>
       </div>
+
+      <button type="button" id="wave-dance-btn" class="wave-dance-btn" aria-label="なみを おこして おどらせる">
+        🌊 なみダンス
+      </button>
     </div>
 
     <!-- 生き物が0匹のときのガイド -->
@@ -124,23 +130,31 @@
     <!-- 下部アクションバー -->
     <nav class="action-bar" aria-label="えを とりこむ メニュー">
       <label class="action-btn action-btn-primary" for="camera-input">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
           <circle cx="12" cy="13" r="4"/>
         </svg>
-        <span>カメラで とる</span>
+        <span>カメラ</span>
       </label>
       <input id="camera-input" type="file" accept="image/*" capture="environment" class="sr-only">
 
       <label class="action-btn action-btn-secondary" for="file-input">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="16" rx="2"/>
           <circle cx="8.5" cy="9.5" r="1.5"/>
           <path d="m21 15-5-5L5 20"/>
         </svg>
-        <span>しゃしんを えらぶ</span>
+        <span>しゃしん</span>
       </label>
       <input id="file-input" type="file" accept="image/*" class="sr-only">
+
+      <button type="button" id="open-draw-btn" class="action-btn action-btn-draw">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"/>
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+        </svg>
+        <span>おえかき</span>
+      </button>
     </nav>
 
     <!-- ドラッグ＆ドロップ案内（PC向け） -->
@@ -233,6 +247,61 @@
             <button type="button" id="crop-cancel-btn" class="modal-btn modal-btn-ghost">もどる</button>
             <button type="button" id="crop-next-btn" class="modal-btn modal-btn-primary">この はんいで きりぬく</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- アプリ内おえかきボードモーダル -->
+    <div id="draw-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="draw-title">
+      <div class="modal-card modal-card-draw">
+        <h2 id="draw-title" class="modal-title">ゆびで おえかき しよう！</h2>
+
+        <!-- うっすらガイド選択バー -->
+        <div class="guide-strip" role="group" aria-label="うっすらガイドを えらぶ">
+          <button type="button" class="tool-chip draw-guide-btn tool-active" data-guide="fish">🐟 さかな</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="shark">🦈 サメ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="whale">🐳 クジラ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="shrimp">🦐 エビ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="crab">🦀 カニ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="squid">🦑 イカ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="jellyfish">🪼 クラゲ</button>
+          <button type="button" class="tool-chip draw-guide-btn" data-guide="none">なし</button>
+        </div>
+
+        <!-- おえかきキャンバス（ガイド下絵＋描画レイヤー） -->
+        <div class="draw-stage">
+          <canvas id="draw-guide-canvas" class="draw-guide-layer" aria-hidden="true"></canvas>
+          <canvas id="draw-canvas" class="draw-paint-layer" aria-label="おえかき キャンバス"></canvas>
+        </div>
+
+        <!-- 10色カラーパレット -->
+        <div id="draw-color-row" class="draw-color-row" role="group" aria-label="いろを えらぶ"></div>
+
+        <!-- 道具バー -->
+        <div class="draw-tools-row">
+          <button type="button" class="tool-chip draw-tool-btn tool-active" data-tool="pen">✏️ ペン</button>
+          <button type="button" class="tool-chip draw-tool-btn" data-tool="rainbow">🌈 にじ</button>
+          <button type="button" class="tool-chip draw-tool-btn" data-tool="fill">🪣 ぬる</button>
+          <button type="button" class="tool-chip draw-tool-btn" data-tool="eraser">けす</button>
+          <button type="button" id="draw-undo-btn" class="tool-chip" disabled>↶ もどす</button>
+          <button type="button" id="draw-clear-btn" class="tool-chip">ぜんぶ</button>
+        </div>
+
+        <!-- 太さ・向き -->
+        <div class="draw-sub-row">
+          <div class="draw-size-group" role="group" aria-label="ペンの ふとさ">
+            <button type="button" class="tool-chip draw-size-btn" data-size="thin">ほそ</button>
+            <button type="button" class="tool-chip draw-size-btn tool-active" data-size="medium">ふつう</button>
+            <button type="button" class="tool-chip draw-size-btn" data-size="thick">ふと</button>
+          </div>
+          <button type="button" id="draw-flip-facing-btn" class="tool-chip tool-chip-accent">
+            <span id="draw-facing-text">みぎむき →</span>
+          </button>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="draw-cancel-btn" class="modal-btn modal-btn-ghost">やめる</button>
+          <button type="button" id="draw-done-btn" class="modal-btn modal-btn-primary">できた！ すいそうへ！</button>
         </div>
       </div>
     </div>
