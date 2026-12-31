@@ -1,4 +1,4 @@
-import { getGrowthRank } from './aquarium.js';
+import { FAVORITE_FOOD_TYPES, FOOD_INFO, getGrowthRank, pickFavoriteFoodById } from './aquarium.js';
 
 const SIZE_SCALES = {
   small: 0.72,
@@ -73,13 +73,23 @@ export class ZukanController {
 
     if (records.length === 0) {
       this.dom.zukanEmpty.classList.remove('hidden');
+      if (this.dom.zukanProgress) {
+        this.dom.zukanProgress.classList.add('hidden');
+      }
       return;
     }
 
     this.dom.zukanEmpty.classList.add('hidden');
 
-    // 新しい順に並べて表示
     const sorted = [...records].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    // すきなエサ発見数の集計表示
+    if (this.dom.zukanProgress) {
+      const discoveredCount = records.filter((r) => Boolean(r.favoriteDiscovered)).length;
+      this.dom.zukanProgress.textContent = `⭐ すきなエサ はっけん：${discoveredCount} / ${records.length} ひき`;
+      this.dom.zukanProgress.classList.remove('hidden');
+    }
+
     for (const rec of sorted) {
       const card = document.createElement('button');
       card.type = 'button';
@@ -111,12 +121,23 @@ export class ZukanController {
       nameEl.className = 'zukan-name';
       nameEl.textContent = rec.name ? rec.name : 'なまえを つけてね';
 
+      const favKey = FAVORITE_FOOD_TYPES.includes(rec.favoriteFood)
+        ? rec.favoriteFood
+        : pickFavoriteFoodById(rec.id);
+      const favMeta = FOOD_INFO[favKey] || FOOD_INFO.normal;
+      const favEl = document.createElement('div');
+      favEl.className = rec.favoriteDiscovered ? 'zukan-fav zukan-fav-known' : 'zukan-fav';
+      favEl.textContent = rec.favoriteDiscovered
+        ? `${favMeta.icon} ${favMeta.short}すき`
+        : '❓ すきなエサ ひみつ';
+
       const dateEl = document.createElement('div');
       dateEl.className = 'zukan-date';
       dateEl.textContent = `${formatGrowthBadge(rec.eatCount)} ・ ${formatDateJa(rec.createdAt)}`;
 
       card.appendChild(thumbWrap);
       card.appendChild(nameEl);
+      card.appendChild(favEl);
       card.appendChild(dateEl);
 
       card.addEventListener('click', () => {
@@ -144,6 +165,19 @@ export class ZukanController {
     }
 
     this.dom.menuDate.textContent = `${formatGrowthBadge(record.eatCount)} ・ ${formatDateJa(record.createdAt)}`;
+    if (this.dom.menuFavoriteBox) {
+      const favKey = FAVORITE_FOOD_TYPES.includes(record.favoriteFood)
+        ? record.favoriteFood
+        : pickFavoriteFoodById(record.id);
+      const favMeta = FOOD_INFO[favKey] || FOOD_INFO.normal;
+      if (record.favoriteDiscovered) {
+        this.dom.menuFavoriteBox.textContent = `すきなエサ：${favMeta.icon} ${favMeta.label}`;
+        this.dom.menuFavoriteBox.className = 'menu-fav-box menu-fav-known';
+      } else {
+        this.dom.menuFavoriteBox.textContent = `すきなエサ：❓ まだひみつ（ヒント：${favMeta.hint}）`;
+        this.dom.menuFavoriteBox.className = 'menu-fav-box';
+      }
+    }
     this.dom.menuNameInput.value = record.name || '';
     this.dom.menuMemoInput.value = record.memo || '';
     this.dom.menuVisibleToggle.checked = record.visibleInTank !== false;

@@ -354,6 +354,32 @@ export class SoundEffects {
     });
   }
 
+  /**
+   * 好きなエサを初めて発見したときのきらめき音
+   */
+  playDiscover() {
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((f, i) => {
+      this.playTone(f, i * 0.06, i === notes.length - 1 ? 0.34 : 0.14, 'sine', 0.095);
+    });
+  }
+
+  /**
+   * 好みじゃないエサ（ぷいっ）・まちがえ時のやさしい「うーん」音
+   */
+  playNope() {
+    this.playTone(320, 0, 0.11, 'triangle', 0.075, 250);
+    this.playTone(250, 0.11, 0.14, 'triangle', 0.07, 210);
+  }
+
+  /**
+   * 算数クイズ・ミッション正解のピンポン音
+   */
+  playCorrect() {
+    this.playTone(659.25, 0, 0.11, 'sine', 0.1);
+    this.playTone(880.0, 0.09, 0.22, 'sine', 0.1);
+  }
+
   playWaveDance() {
     const ctx = this.ensureContext();
     if (!ctx) return;

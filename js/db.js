@@ -184,6 +184,8 @@ export async function exportBackupJson() {
       facing: r.facing || 'right',
       swimProfile: r.swimProfile,
       eatCount: Number(r.eatCount) || 0,
+      favoriteFood: r.favoriteFood || null,
+      favoriteDiscovered: Boolean(r.favoriteDiscovered),
       visibleInTank: r.visibleInTank !== false,
       createdAt: r.createdAt || Date.now(),
       imageDataUrl,
@@ -191,7 +193,7 @@ export async function exportBackupJson() {
   }
   return JSON.stringify({
     app: 'oekaki-aquarium',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     creatures: serialized,
   });
@@ -216,6 +218,8 @@ export async function importBackupJson(jsonText) {
       facing: item.facing === 'left' ? 'left' : 'right',
       swimProfile: item.swimProfile || null,
       eatCount: Number(item.eatCount) || 0,
+      favoriteFood: ['normal', 'dash', 'float'].includes(item.favoriteFood) ? item.favoriteFood : null,
+      favoriteDiscovered: Boolean(item.favoriteDiscovered),
       visibleInTank: item.visibleInTank !== false,
       createdAt: item.createdAt || Date.now(),
     });

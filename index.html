@@ -71,16 +71,17 @@
       </div>
     </header>
 
-    <!-- 30秒まんぷくチャレンジ ＆ 🌊なみダンスバー -->
+    <!-- おせわチャレンジ（好みあて＆かず） ＆ 🌊なみダンスバー -->
     <div id="challenge-bar" class="challenge-bar hidden">
       <div class="challenge-left">
         <button type="button" id="challenge-start-btn" class="challenge-start-btn">
-          🏆 30びょう チャレンジ
+          🎯 おせわチャレンジ
         </button>
         <div id="challenge-hud" class="challenge-hud hidden" aria-live="polite">
-          <span class="hud-pill hud-time">⏱ <strong id="hud-time-val">30</strong></span>
-          <span class="hud-pill hud-score">🍽 <strong id="hud-score-val">0</strong></span>
-          <span id="hud-combo-pill" class="hud-pill hud-combo hidden">🔥 <strong id="hud-combo-val">0</strong>コンボ</span>
+          <span class="hud-pill hud-step"><strong id="hud-step-val">1/3</strong></span>
+          <span id="hud-mission-text" class="hud-mission-text">おだい</span>
+          <span id="hud-progress-pill" class="hud-pill hud-score"><strong id="hud-progress-val">0/2</strong></span>
+          <button type="button" id="challenge-hint-btn" class="hud-hint-btn hidden" aria-label="ヒントを みる">💡</button>
           <button type="button" id="challenge-stop-btn" class="hud-stop-btn" aria-label="チャレンジを やめる">×</button>
         </div>
       </div>
@@ -89,6 +90,15 @@
         🌊 なみダンス
       </button>
     </div>
+
+    <!-- 小1向け たしざんクイズカード（おせわチャレンジ中のみ表示） -->
+    <section id="math-quiz-card" class="math-quiz-card hidden" aria-live="polite">
+      <p class="math-quiz-badge">🔢 たしざん クイズ</p>
+      <p id="math-quiz-question" class="math-quiz-question"></p>
+      <div id="math-quiz-dots" class="math-quiz-dots" aria-hidden="true"></div>
+      <div id="math-quiz-choices" class="math-quiz-choices"></div>
+      <p id="math-quiz-feedback" class="math-quiz-feedback hidden"></p>
+    </section>
 
     <!-- 生き物が0匹のときのガイド -->
     <section id="empty-guide" class="empty-guide" aria-live="polite">
@@ -102,7 +112,7 @@
       </div>
     </section>
 
-    <!-- エサ種類パレット ＆ エサシャワーバー（生き物が1匹以上のとき表示） -->
+    <!-- エサ種類パレット ＆ 待ち時間表示（生き物が1匹以上のとき表示） -->
     <section id="food-bar" class="food-bar hidden" aria-label="エサを えらぶ">
       <div class="food-palette" role="group" aria-label="エサの しゅるい">
         <button type="button" class="food-btn food-btn-active" data-food="normal">
@@ -117,14 +127,17 @@
           <span class="food-dot food-dot-float" aria-hidden="true"></span>
           <span>ぷかぷか</span>
         </button>
-        <button type="button" class="food-btn" data-food="rainbow">
+        <button type="button" id="food-rainbow-btn" class="food-btn" data-food="rainbow">
           <span class="food-dot food-dot-rainbow" aria-hidden="true"></span>
           <span>にじいろ</span>
         </button>
       </div>
-      <button type="button" id="food-shower-btn" class="shower-btn" aria-label="エサシャワー">
-        ✨ シャワー
-      </button>
+      <div id="food-cooldown-pill" class="cooldown-pill cooldown-ready" aria-live="polite">
+        <span id="food-cooldown-text">✨ 1つぶOK</span>
+        <div class="cooldown-track" aria-hidden="true">
+          <div id="food-cooldown-fill" class="cooldown-fill"></div>
+        </div>
+      </div>
     </section>
 
     <!-- 下部アクションバー -->
@@ -386,6 +399,7 @@
           <button type="button" id="zukan-close-btn" class="close-btn" aria-label="とじる">×</button>
         </div>
         <p class="zukan-hint">えを タップすると なまえ・おおきさ・さくじょが できるよ（すいそうでの ながおしでもOK）</p>
+        <p id="zukan-progress" class="zukan-progress hidden"></p>
         <p id="zukan-empty" class="zukan-empty hidden">まだ いきものが いないよ。カメラで えを とってみよう！</p>
         <div id="zukan-grid" class="zukan-grid"></div>
       </div>
@@ -403,6 +417,8 @@
           <img id="menu-creature-image" class="menu-creature-image" alt="えらんだ いきもの">
           <span id="menu-creature-date" class="menu-date-badge"></span>
         </div>
+
+        <p id="menu-favorite-box" class="menu-fav-box"></p>
 
         <div class="form-stack">
           <label class="field-group">
@@ -445,18 +461,17 @@
       </div>
     </div>
 
-    <!-- 30秒チャレンジ けっかお祝いモーダル -->
+    <!-- おせわチャレンジ けっかお祝いモーダル（連続プレイ防止のため「もういちど」ボタンなし） -->
     <div id="challenge-result-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="challenge-result-title">
       <div class="modal-card modal-card-result">
-        <p id="challenge-record-badge" class="record-badge hidden">🎉 しんきろく！！ 🎉</p>
-        <h2 id="challenge-result-title" class="modal-title">すごいね！！</h2>
+        <p id="challenge-stars-badge" class="record-badge">⭐⭐⭐ おせわマスター！</p>
+        <h2 id="challenge-result-title" class="modal-title">3もん クリア！ すごいね！</h2>
         <div class="result-score-box">
-          <div class="result-main-score"><strong id="result-score-val">0</strong> <span>てん</span></div>
-          <p class="result-sub">さいだいコンボ：<strong id="result-combo-val">0</strong> ／ ハイスコア：<strong id="result-best-val">0</strong></p>
+          <p id="result-summary-text" class="result-summary-text">よく かんがえて おせわ できたね！</p>
+          <p id="result-rest-note" class="result-rest-note"></p>
         </div>
         <div class="modal-actions">
-          <button type="button" id="challenge-close-btn" class="modal-btn modal-btn-ghost">とじる</button>
-          <button type="button" id="challenge-retry-btn" class="modal-btn modal-btn-primary">もういちど！</button>
+          <button type="button" id="challenge-close-btn" class="modal-btn modal-btn-primary">おさかなを やすませる</button>
         </div>
       </div>
     </div>
@@ -477,10 +492,67 @@
           <div class="howto-box">
             <strong>あそびかたヒント</strong>
             <ul>
-              <li>水槽をタップ → エサをあげられます</li>
-              <li>魚をタップ → よろこんで名前が出ます</li>
+              <li>水槽をタップ → 1粒ずつゆっくりエサをあげられます（魚ごとに好きなエサが違います）</li>
+              <li>3回食べると「まんぷく♪」になって約1分間お休みします</li>
+              <li>魚をタップ → 好きなエサのヒントや名前が出ます</li>
               <li>魚を<strong>長押し</strong> → 名前・大きさ変更・個別削除ができます</li>
             </ul>
+          </div>
+
+          <!-- 保護者ロック付き 遊び方・制限設定 -->
+          <div class="parent-box">
+            <strong>🔒 保護者せってい（遊びすぎ防止・制限）</strong>
+            <div id="parent-lock-box" class="parent-lock-box">
+              <p class="parent-lock-desc">おとなのかたへ：かけざんに答えると設定を開けます（閉じると自動で再ロックされます）</p>
+              <div class="parent-quiz-row">
+                <span id="parent-quiz-question" class="parent-quiz-question">7 × 8 =</span>
+                <input id="parent-quiz-input" type="number" inputmode="numeric" min="0" max="200" placeholder="こたえ" class="text-input parent-quiz-input">
+                <button type="button" id="parent-unlock-btn" class="tool-chip tool-chip-accent">ひらく</button>
+              </div>
+              <p id="parent-lock-error" class="parent-lock-error hidden">こたえが ちがうようです。もう一度ためしてください。</p>
+            </div>
+
+            <div id="parent-settings-panel" class="parent-settings-panel hidden">
+              <label class="toggle-chip parent-toggle-row">
+                <input type="checkbox" id="setting-challenge-enabled" checked>
+                <span>「おせわチャレンジ」ボタンを表示する</span>
+              </label>
+
+              <div class="parent-setting-group">
+                <span class="field-label">チャレンジ後の休憩時間（連続プレイ防止）</span>
+                <div class="parent-chip-row" role="group" aria-label="チャレンジの休憩時間">
+                  <button type="button" class="tool-chip setting-cooldown-btn" data-min="5">5分</button>
+                  <button type="button" class="tool-chip setting-cooldown-btn" data-min="10">10分</button>
+                  <button type="button" class="tool-chip setting-cooldown-btn" data-min="20">20分</button>
+                  <button type="button" class="tool-chip setting-cooldown-btn" data-min="30">30分</button>
+                </div>
+              </div>
+
+              <div class="parent-setting-group">
+                <span class="field-label">チャレンジの1日上限回数</span>
+                <div class="parent-chip-row" role="group" aria-label="チャレンジの1日上限回数">
+                  <button type="button" class="tool-chip setting-daily-btn" data-limit="1">1回</button>
+                  <button type="button" class="tool-chip setting-daily-btn" data-limit="2">2回</button>
+                  <button type="button" class="tool-chip setting-daily-btn" data-limit="3">3回</button>
+                  <button type="button" class="tool-chip setting-daily-btn" data-limit="5">5回</button>
+                </div>
+              </div>
+
+              <div class="parent-setting-group">
+                <span class="field-label">エサやりの待ち時間（連打防止）</span>
+                <div class="parent-chip-row" role="group" aria-label="エサやりの待ち時間">
+                  <button type="button" class="tool-chip setting-feed-cd-btn" data-sec="3">3秒</button>
+                  <button type="button" class="tool-chip setting-feed-cd-btn" data-sec="4">4秒</button>
+                  <button type="button" class="tool-chip setting-feed-cd-btn" data-sec="6">6秒</button>
+                  <button type="button" class="tool-chip setting-feed-cd-btn" data-sec="10">10秒</button>
+                </div>
+              </div>
+
+              <div class="parent-limit-row">
+                <span id="parent-today-stat" class="parent-today-stat">きょうの チャレンジ：0 / 3 かい</span>
+                <button type="button" id="parent-reset-limit-btn" class="tool-chip">きょうの制限をリセット</button>
+              </div>
+            </div>
           </div>
 
           <div id="pwa-install-box" class="pwa-box">
